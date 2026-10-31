@@ -14,6 +14,7 @@ class Solver_Nightmare(Solver):
         fail_on_warn=False,
         consider_end_round_early=config.CONSIDER_END_ROUND_EARLY,
         calculate_mem_usage=config.CALCULATE_EVCACHE_MEM_USAGE,
+        heuristic_func_index=config.NIGHTMARE_HEURISTIC,
     ):
         Solver.__init__(
             self,
@@ -21,6 +22,7 @@ class Solver_Nightmare(Solver):
             fail_on_warn=fail_on_warn,
             consider_end_round_early=consider_end_round_early,
             calculate_mem_usage=calculate_mem_usage,
+            heuristic_func_index=heuristic_func_index
         )
         self.put_cache_gs_in_new_ev_cache = False
         if not self.full_cwas_list: # invalid problem with no solutions
@@ -85,6 +87,7 @@ class Solver_Nightmare(Solver):
     ):
         # cwa_set representation_change Will have to implement a function to get length of set
         num_combos_currently = len(game_state.cwa_set)
+        move_infos = []
         if game_state.proposal_used_this_round is None:
             next_num_queries = 1
             for (proposal, inner_dict) in qs_dict.items():
@@ -108,37 +111,39 @@ class Solver_Nightmare(Solver):
                                 # TODO: get rid of the force_set_intersect argument and remove the not None check from this block only.
                                 # see the Small Improvements section of your todo document for more info.
                                 if move_info is not None:
-                                    yield move_info
+                                    move_infos.append(move_info)
                                 break # break outside if is okay b/c min_vs_list updated every begin-round state.
                         v_set >>= 1
                         verifier_index += 1
-            return
-        next_num_queries = (game_state.num_queries_this_round + 1) % 3
-        inner_dict_this_proposal = qs_dict.get(game_state.proposal_used_this_round)
-        if inner_dict_this_proposal is None:
-            return
-        for v_set in minimal_vs_list:
-            # hit or exhaust v_set
-            verifier_index = 0
-            while v_set:
-                if (v_set & 1):
-                    # verifier_index is in v_set
-                    corresponding_q_info = inner_dict_this_proposal.get(verifier_index)
-                    if corresponding_q_info is not None:
-                        move = (game_state.proposal_used_this_round, verifier_index)
-                        move_info = self.create_move_info(
-                            num_combos_currently,
-                            game_state,
-                            next_num_queries,
-                            corresponding_q_info,
-                            move,
-                            force_set_intersect=force_set_intersect
-                        )
-                        if move_info is not None:
-                            yield move_info
-                            break # Once (if) start updating minimal_vs_list on *every* call, can break outside of this if statement.
-                v_set >>= 1
-                verifier_index += 1
+        else:
+            next_num_queries = (game_state.num_queries_this_round + 1) % 3
+            inner_dict_this_proposal = qs_dict.get(game_state.proposal_used_this_round)
+            if inner_dict_this_proposal is None:
+                return move_infos # returning empty move_infos list b/c no moves
+            for v_set in minimal_vs_list:
+                # hit or exhaust v_set
+                verifier_index = 0
+                while v_set:
+                    if (v_set & 1):
+                        # verifier_index is in v_set
+                        corresponding_q_info = inner_dict_this_proposal.get(verifier_index)
+                        if corresponding_q_info is not None:
+                            move = (game_state.proposal_used_this_round, verifier_index)
+                            move_info = self.create_move_info(
+                                num_combos_currently,
+                                game_state,
+                                next_num_queries,
+                                corresponding_q_info,
+                                move,
+                                force_set_intersect=force_set_intersect
+                            )
+                            if move_info is not None:
+                                move_infos.append(move_info)
+                                break # Once (if) start updating minimal_vs_list on *every* call, can break outside of this if statement.
+                    v_set >>= 1
+                    verifier_index += 1
+        move_infos.sort(key = lambda mi: mi[3])
+        return move_infos
 
     def _convert_wgs_to_cache_gs_NO_reorder(self, working_game_state):
         """
@@ -380,13 +385,11 @@ class Solver_Nightmare(Solver):
         min_round_depth = inf
         evdepth_infinity = False
         best_move = None
-        move_iterable = self.tasks_initialize(
-            depth,
-            self.get_and_apply_moves(game_state, qs_dict, minimal_vs_list)
-        )
+        move_iterable = self.get_and_apply_moves(game_state, qs_dict, minimal_vs_list)
+        self.tasks_initialize(depth, move_iterable)
         for move_info in move_iterable:
             not_found_moves = False
-            (move, (f_state_Wgs, t_state_Wgs), p_tup) = move_info
+            (move, (f_state_Wgs, t_state_Wgs), p_tup, _) = move_info
             (p_false, p_true) = p_tup
             f_state_Cgs = self.convert_working_gs_to_cache_gs(
                 self,

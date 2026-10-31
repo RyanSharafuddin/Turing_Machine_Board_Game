@@ -95,6 +95,7 @@ class Solver:
             fail_on_warn=False,
             consider_end_round_early=config.CONSIDER_END_ROUND_EARLY,
             calculate_mem_usage=config.CALCULATE_EVCACHE_MEM_USAGE,
+            heuristic_func_index=config.STANDARD_HEURISTIC,
         ):
         self.problem             = problem
         self.n_mode              = (problem.mode == NIGHTMARE)
@@ -148,6 +149,8 @@ class Solver:
 
         self.calculate_call_id = 0 # for debugging purposes
         self.calculate_mem_usage : bool = calculate_mem_usage
+        self._heuristic_func            = self._get_mi_sort_key(heuristic_func_index)
+        self.sd.set_heuristic_func_name()
 
     def _get_num_answers(self, cwa_set: working_cwa_set):
         # cwa_set representation_change
@@ -300,13 +303,13 @@ class Solver:
         game_state_false = Game_State(num_queries_this_round, proposal_used_this_round, cwa_set_F)
         game_state_true = Game_State(num_queries_this_round, proposal_used_this_round, cwa_set_T)
         gs_tuple = (game_state_false, game_state_true)
-        # cwa_set_len_F = num_combos_currently - cwa_set_len_T
-        # sort_key = self._mi_sort_key_ac(p_tuple, cwa_set_len_F, cwa_set_len_T, cwa_set_F, cwa_set_T)
-        return (move, gs_tuple, p_tuple)
+        cwa_set_len_F = num_combos_currently - cwa_set_len_T # only used in calculating sort key
+        sort_key = self._heuristic_func(p_tuple, cwa_set_len_F, cwa_set_len_T, cwa_set_F, cwa_set_T)
+        return (move, gs_tuple, p_tuple, sort_key)
 
     def get_and_apply_moves(self, game_state: Game_State, qs_dict: dict, force_set_intersect=False):
         """
-        yields from a list of [(move, cost, (game_state_false, game_state_true), (p_false, p_true))].
+        Returns a list of move_infos, sorted in ascending order by their sort_key.
         move is a tuple (proposal tuple, rc_index of verifier to query).
         cost is a tuple (round cost, query cost)
         See create_move_info function docstring for what force_set_intersect does.
@@ -314,6 +317,7 @@ class Solver:
         # calling len() to figure out num_combos_currently here so don't have to do it repeatedly inside loop
         # cwa_set representation_change Will have to implement a function to get length of set
         num_combos_currently = len(game_state.cwa_set)
+        move_infos = []
         if(game_state.proposal_used_this_round is None):
             # Yield all proposals b/c it's a new round.
             next_num_queries = 1
@@ -331,7 +335,7 @@ class Solver:
                     # TODO: get rid of the force_set_intersect argument and remove the not None check from this block only.
                     # see the Small Improvements section of your todo document for more info.
                     if(move_info is not None):
-                        yield move_info
+                        move_infos.append(move_info)
         else:
             # There is an existing proposal that you've used in this game state that you can use again without incurring a round cost.
             inner_dict_this_proposal = qs_dict.get(game_state.proposal_used_this_round)
@@ -348,17 +352,15 @@ class Solver:
                         force_set_intersect,
                     )
                     if(move_info is not None):
-                        yield move_info
+                        move_infos.append(move_info)
+        move_infos.sort(key = lambda mi: mi[3])
+        return move_infos
 
-    def tasks_initialize(self, depth, move_generator):
+    def tasks_initialize(self, depth, move_infos: list):
         if(depth < self.num_concurrent_tasks):
-            move_iterable = list(move_generator)
-            total = len(move_iterable)
+            total = len(move_infos)
             task_id = self.depth_to_tasks_l[depth]
             self.progress.reset(task_id, total=total, visible=(total >= config.MIN_MOVES_TO_SHOW))
-        else:
-            move_iterable = move_generator
-        return move_iterable
 
     def _update_tf_gs_evaluation(
         self,
@@ -497,10 +499,11 @@ class Solver:
         min_round_depth = inf
         evdepth_infinity = False
         best_move = None # NOTE: keep this, otherwise could reference best_move before definition.
-        move_iterable = self.tasks_initialize(depth, self.get_and_apply_moves(game_state, qs_dict))
+        move_iterable = self.get_and_apply_moves(game_state, qs_dict)
+        self.tasks_initialize(depth, move_iterable)
         for move_info in move_iterable:
             not_found_moves = False
-            (move, (f_state_Wgs, t_state_Wgs), p_tup) = move_info
+            (move, (f_state_Wgs, t_state_Wgs), p_tup, _) = move_info
             (p_false, p_true) = p_tup
             f_state_Cgs = self.convert_working_gs_to_cache_gs(f_state_Wgs, self.all_cwa_bitsets)
             t_state_Cgs = self.convert_working_gs_to_cache_gs(t_state_Wgs, self.all_cwa_bitsets)
