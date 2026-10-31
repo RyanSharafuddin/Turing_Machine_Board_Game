@@ -280,7 +280,8 @@ class Solver:
         # type will match the type of the first operand.
         # See https://docs.python.org/3/library/stdtypes.html#frozenset:~:text=Binary%20operations%20that%20mix%20set%20instances%20with%20frozenset%20return%20the%20type%20of%20the%20first%20operand.%20For%20example%3A%20frozenset(%27ab%27)%20%7C%20set(%27bc%27)%20returns%20an%20instance%20of%20frozenset.
         # Therefore, all of the game states' cwa_sets created below are frozensets.
-        if((game_state.proposal_used_this_round is not None) or force_set_intersect):
+        begin_round = game_state.proposal_used_this_round is None
+        if((not begin_round) or force_set_intersect):
             cwa_set_T = game_state.cwa_set & q_info.cwa_set_true
             # NOTE: bc working game states' cwa_sets are currently of type frozenset, taking the length of a cwa set is less expensive than taking their intersection, which is why true_cwa_set_len is calculated first and its value is used to potentially 'short-circuit' (return early, before doing the set intersection for cwa_set_if_false). If change type from frozenset to Python integer bitset or numpy Hashable array, this may no longer be true (will have to look into the performance of a numpy array 'population count', or see if there's an efficient way to get the population count of a Python integer). If getting the population count is more costly in that case, then you could do the set intersection first, and compare both the ints/numpy arrays to 0 (or the all 0 array) in order to short circuit out of doing a population count.
             cwa_set_len_T = len(cwa_set_T)
@@ -303,8 +304,11 @@ class Solver:
         game_state_false = Game_State(num_queries_this_round, proposal_used_this_round, cwa_set_F)
         game_state_true = Game_State(num_queries_this_round, proposal_used_this_round, cwa_set_T)
         gs_tuple = (game_state_false, game_state_true)
-        cwa_set_len_F = num_combos_currently - cwa_set_len_T # only used in calculating sort key
-        sort_key = self._heuristic_func(p_tuple, cwa_set_len_F, cwa_set_len_T, cwa_set_F, cwa_set_T)
+        if begin_round:
+            cwa_set_len_F = num_combos_currently - cwa_set_len_T # only used in calculating sort key
+            sort_key = self._heuristic_func(p_tuple, cwa_set_len_F, cwa_set_len_T, cwa_set_F, cwa_set_T)
+        else:
+            sort_key = None
         return (move, gs_tuple, p_tuple, sort_key)
 
     def get_and_apply_moves(self, game_state: Game_State, qs_dict: dict, force_set_intersect=False):
@@ -336,6 +340,7 @@ class Solver:
                     # see the Small Improvements section of your todo document for more info.
                     if(move_info is not None):
                         move_infos.append(move_info)
+            move_infos.sort(key = lambda mi: mi[3])
         else:
             # There is an existing proposal that you've used in this game state that you can use again without incurring a round cost.
             inner_dict_this_proposal = qs_dict.get(game_state.proposal_used_this_round)
@@ -353,7 +358,6 @@ class Solver:
                     )
                     if(move_info is not None):
                         move_infos.append(move_info)
-        move_infos.sort(key = lambda mi: mi[3])
         return move_infos
 
     def tasks_initialize(self, depth, move_infos: list):

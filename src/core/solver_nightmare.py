@@ -115,6 +115,7 @@ class Solver_Nightmare(Solver):
                                 break # break outside if is okay b/c min_vs_list updated every begin-round state.
                         v_set >>= 1
                         verifier_index += 1
+            move_infos.sort(key = lambda mi: mi[3])
         else:
             next_num_queries = (game_state.num_queries_this_round + 1) % 3
             inner_dict_this_proposal = qs_dict.get(game_state.proposal_used_this_round)
@@ -142,7 +143,6 @@ class Solver_Nightmare(Solver):
                                 break # Once (if) start updating minimal_vs_list on *every* call, can break outside of this if statement.
                     v_set >>= 1
                     verifier_index += 1
-        move_infos.sort(key = lambda mi: mi[3])
         return move_infos
 
     def _convert_wgs_to_cache_gs_NO_reorder(self, working_game_state):
