@@ -187,8 +187,7 @@ class Solver_Nightmare(Solver):
     def _update_first_state(
         self,
         f_cgs_eq_t_cgs, # Whether the True and False cache game states are equal.
-        other_gs_lb,
-        p_other_gs,
+        other_lb_component,
         p_this_gs,
         vpt_NO_m,
         qs_dict,
@@ -208,12 +207,8 @@ class Solver_Nightmare(Solver):
         if f_cgs_eq_t_cgs:
             vpt_this_state = vpt_NO_m
         else:
-            # TODO: have already calculated this value when calculating expected value
-            #       (that is, when you did currnode_LB_rq_NO_m = self._cost_calculator...). So try to
-            #       reuse rather than recalculate.
-            pOther_x_otherLB = solver_utils.mul_2tup_by_p(other_gs_lb, p_other_gs)
             vpt_this_state = solver_utils.divide_2tup_by_p(
-                solver_utils.subtract_2tup(vpt_NO_m, pOther_x_otherLB),
+                solver_utils.subtract_2tup(vpt_NO_m, other_lb_component),
                 p_this_gs
             )
         # We know that this state's lb < vpt_this_state, b/c otherwise would have pruned this when
@@ -233,8 +228,7 @@ class Solver_Nightmare(Solver):
 
     def _update_second_state(
         self,
-        other_gs_lb,
-        p_other_gs,
+        other_lb_component,
         p_this_gs,
         vpt_NO_m,
         qs_dict,
@@ -251,12 +245,8 @@ class Solver_Nightmare(Solver):
         ------
         (cache_result, calc_pruned)
         """
-        # TODO: have already calculated this value when calculating expected value
-        #       (that is, when you did currnode_LB_rq_NO_m = self._cost_calculator...). So try to
-        #       reuse rather than recalculate.
-        pOther_x_otherLB = solver_utils.mul_2tup_by_p(other_gs_lb, p_other_gs)
         vpt_this_state = solver_utils.divide_2tup_by_p(
-            solver_utils.subtract_2tup(vpt_NO_m, pOther_x_otherLB),
+            solver_utils.subtract_2tup(vpt_NO_m, other_lb_component),
             p_this_gs
         )
         # We know that this state's lb < vpt_this_state, b/c otherwise would have pruned this when
@@ -413,7 +403,12 @@ class Solver_Nightmare(Solver):
             t_result_cache = self._evaluations_cache.get(t_state_Cgs, self.never_seen_cache_res)
             f_lower_bound = f_result_cache[-1]
             t_lower_bound = t_result_cache[-1]
-            currnode_LB_rq_NO_m = self._cost_calculator(
+
+            (
+                lb_component_F,
+                lb_component_T,
+                currnode_LB_rq_NO_m
+            ) = solver_utils.get_expected_with_components(
                 p_tup, (f_lower_bound, t_lower_bound)
             )
             # LABEL: Prune Before Block
@@ -432,8 +427,7 @@ class Solver_Nightmare(Solver):
                 f_and_t_cache_states_equal = (f_state_Cgs.cwa_set == t_state_Cgs.cwa_set)
                 (f_result_cache, calc_pruned) = self._update_first_state(
                     f_cgs_eq_t_cgs                = f_and_t_cache_states_equal,
-                    other_gs_lb                   = t_lower_bound,
-                    p_other_gs                    = p_true,
+                    other_lb_component            = lb_component_T,
                     p_this_gs                     = p_false,
                     vpt_NO_m                      = vpt_NO_m,
                     qs_dict                       = qs_dict,
@@ -447,9 +441,11 @@ class Solver_Nightmare(Solver):
                 )
                 # LABEL: Prune False
                 f_lower_bound = f_result_cache[-1]
+                lb_component_F = solver_utils.mul_2tup_by_p(f_lower_bound, p_false)
                 if f_and_t_cache_states_equal:
                     t_result_cache = f_result_cache
                     t_lower_bound = f_lower_bound
+                    lb_component_T = lb_component_F
                 else:
                     # NOTE: A time consuming assert. I'm pretty sure it's always True anyway.
                     #       However, this may be False once you start using a LRU cache,
@@ -460,8 +456,9 @@ class Solver_Nightmare(Solver):
                         self._evaluations_cache.get(t_state_Cgs, self.never_seen_cache_res) is t_result_cache
                     )
                 if calc_pruned:
-                    # TODO: already calculated p_true * t_lower_bound; reuse that portion.
-                    currnode_LB_rq_NO_m = self._cost_calculator(p_tup, (f_lower_bound, t_lower_bound))
+                    currnode_LB_rq_NO_m = (
+                        lb_component_F[0] + lb_component_T[0], lb_component_F[1] + lb_component_T[1]
+                    )
                     if solver_utils.roughly_gt_2tup(mplb_NO_m, currnode_LB_rq_NO_m):
                         mplb_NO_m = currnode_LB_rq_NO_m
                     if depth < self.num_concurrent_tasks:
@@ -476,8 +473,7 @@ class Solver_Nightmare(Solver):
             )
             if true_needs_update:
                 (t_result_cache, calc_pruned) = self._update_second_state(
-                    other_gs_lb                   = f_lower_bound,
-                    p_other_gs                    = p_false,
+                    other_lb_component            = lb_component_F,
                     p_this_gs                     = p_true,
                     vpt_NO_m                      = vpt_NO_m,
                     qs_dict                       = qs_dict,
@@ -491,9 +487,11 @@ class Solver_Nightmare(Solver):
                 )
                 # LABEL: Prune True
                 t_lower_bound = t_result_cache[-1]
+                lb_component_T = solver_utils.mul_2tup_by_p(t_lower_bound, p_true)
                 if calc_pruned:
-                    # TODO: already calculated p_false * f_lower_bound; reuse that portion.
-                    currnode_LB_rq_NO_m = self._cost_calculator(p_tup, (f_lower_bound, t_lower_bound))
+                    currnode_LB_rq_NO_m = (
+                        lb_component_F[0] + lb_component_T[0], lb_component_F[1] + lb_component_T[1]
+                    )
                     if solver_utils.roughly_gt_2tup(mplb_NO_m, currnode_LB_rq_NO_m):
                         mplb_NO_m = currnode_LB_rq_NO_m
                     if depth < self.num_concurrent_tasks:
@@ -626,12 +624,6 @@ class Solver_Nightmare(Solver):
             else:
                 evdepth = round_depth + is_begin_round_state
                 mplb = solver_utils.add_move_cost_to_rq(mplb_NO_m, is_begin_round_state)
-                # TODO: consider keeping track of a minimum pruned lower bound (the smallest
-                #       lower bound of all pruned moves), and setting the lower bound here to
-                #       that instead of vpt, and measuring effects on time and memory usage.
-                #       Note that since the lower bound will be the mplb, in the above if block,
-                #       you should compare mplb (instead of vpt) to search_best_rq.
-                #       Will have to update mplb at ALL moments when prune a move.
                 cache_answer = (evdepth, True, search_best_rq, mplb)
 
         if (self.consider_end_round_early and (not (is_begin_round_state or evdepth_infinity))):

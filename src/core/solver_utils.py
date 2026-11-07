@@ -728,6 +728,16 @@ def calculate_expected_rq_wo_curr_move(probs, gss_costs):
     expected_q_cost = p_False*queries_False + p_True*queries_True
     return (expected_r_cost, expected_q_cost)
 
+def get_expected_with_components(probs, costs):
+    (p0, p1) = probs
+    ((r0, q0), (r1, q1)) = costs
+    component0_rounds = p0 * r0
+    component0_queries = p0 * q0
+    component1_rounds = p1 * r1
+    component1_queries = p1 * q1
+    result = (component0_rounds + component1_rounds, component0_queries + component1_queries)
+    return ((component0_rounds, component0_queries), (component1_rounds, component1_queries), result)
+
 # TODO: consider using numpy for all the tuple operations below, after making rq a numpy array.
 def roughly_geq_2tup(node_cost, corresponding_threshold):
     """
