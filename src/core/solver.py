@@ -496,6 +496,7 @@ class Solver:
 
         search_best_rq_NO_m = solver_utils.subtract_move_cost_from_rq(search_best_rq, is_begin_round_state)
         search_curr_evdepth_LB_rq_NO_m = self.start_search_cost
+        mplb_NO_m = self.start_search_cost # minimum pruned lower bound.
         not_found_moves = True
         beat_vertical_prune_threshold = False
         vpt_NO_m = solver_utils.subtract_move_cost_from_rq(vpt, is_begin_round_state)
@@ -518,8 +519,8 @@ class Solver:
                 p_tup, (f_lower_bound, t_lower_bound)
             )
             if solver_utils.roughly_geq_2tup(currnode_LB_rq_NO_m, vpt_NO_m):
-                # if solver_utils.roughly_lt_rq(currnode_LB_rq_NO_m, search_curr_evdepth_LB_rq_NO_m):
-                #     search_curr_evdepth_LB_rq_NO_m = currnode_LB_rq_NO_m
+                if solver_utils.roughly_gt_2tup(mplb_NO_m, currnode_LB_rq_NO_m):
+                    mplb_NO_m = currnode_LB_rq_NO_m
                 if depth < self.num_concurrent_tasks:
                     self.progress.update(self.depth_to_tasks_l[depth], advance=1)
                 continue
@@ -542,12 +543,16 @@ class Solver:
                     depth             = depth,
                     round_depth       = round_depth,
                 )
+                f_lower_bound = f_result_cache[-1]
                 if calc_pruned:
+                    # TODO: already calculated p_true * t_lower_bound; reuse that portion.
+                    currnode_LB_rq_NO_m = self._cost_calculator(p_tup, (f_lower_bound, t_lower_bound))
+                    if solver_utils.roughly_gt_2tup(mplb_NO_m, currnode_LB_rq_NO_m):
+                        mplb_NO_m = currnode_LB_rq_NO_m
                     if depth < self.num_concurrent_tasks:
                         self.progress.update(self.depth_to_tasks_l[depth], advance=1)
                     continue
                 f_evdepth = f_result_cache[0]
-                f_lower_bound = f_result_cache[-1]
 
             t_evdepth = t_result_cache[0]
             t_cache_pruned = t_result_cache[1]
@@ -567,12 +572,16 @@ class Solver:
                     depth             = depth,
                     round_depth       = round_depth,
                 )
+                t_lower_bound = t_result_cache[-1]
                 if calc_pruned:
+                    # TODO: already calculated p_false * f_lower_bound; reuse that portion.
+                    currnode_LB_rq_NO_m = self._cost_calculator(p_tup, (f_lower_bound, t_lower_bound))
+                    if solver_utils.roughly_gt_2tup(mplb_NO_m, currnode_LB_rq_NO_m):
+                        mplb_NO_m = currnode_LB_rq_NO_m
                     if depth < self.num_concurrent_tasks:
                         self.progress.update(self.depth_to_tasks_l[depth], advance=1)
                     continue
                 t_evdepth = t_result_cache[0]
-                t_lower_bound = t_result_cache[-1]
 
             beat_vertical_prune_threshold = True
             # moves that have been horizontally pruned (ruled out) should not affect the min_round_depth.
@@ -688,18 +697,21 @@ class Solver:
             # if we didn't beat the vp threshold, then search_best_rq is what it was at the beginning
             # and the lower bound is at least vpt.
             assert not evdepth_infinity
-            if solver_utils.fp_eq_tup(vpt, search_best_rq):
+            # TODO: consider asserting that mplb_NO_m is not greater than search_best_rq_NO_m,
+            #       and it's not double inf.
+            if solver_utils.fp_eq_tup(mplb_NO_m, search_best_rq_NO_m):
                 evdepth = inf
                 cache_answer = (evdepth, False, search_best_rq)
             else:
                 evdepth = round_depth + is_begin_round_state
+                mplb = solver_utils.add_move_cost_to_rq(mplb_NO_m, is_begin_round_state)
                 # TODO: consider keeping track of a minimum pruned lower bound (the smallest
                 #       lower bound of all pruned moves), and setting the lower bound here to
                 #       that instead of vpt, and measuring effects on time and memory usage.
                 #       Note that since the lower bound will be the mplb, in the above if block,
                 #       you should compare mplb (instead of vpt) to search_best_rq.
                 #       Will have to update mplb at ALL moments when prune a move.
-                cache_answer = (evdepth, True, search_best_rq, vpt)
+                cache_answer = (evdepth, True, search_best_rq, mplb)
 
         if (self.consider_end_round_early and (not (is_begin_round_state or evdepth_infinity))):
             # NOTE: Consider putting this block before the above if-else blocks.
