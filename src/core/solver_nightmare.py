@@ -374,7 +374,7 @@ class Solver_Nightmare(Solver):
 
         search_best_rq_NO_m = solver_utils.subtract_move_cost_from_rq(search_best_rq, is_begin_round_state)
         search_curr_evdepth_LB_rq_NO_m = self.start_search_cost
-        mplb_NO_m = self.start_search_cost
+        mplb_NO_m = search_best_rq_NO_m
         not_found_moves = True
         beat_vertical_prune_threshold = False
         vpt_NO_m = solver_utils.subtract_move_cost_from_rq(vpt, is_begin_round_state)
@@ -618,7 +618,10 @@ class Solver_Nightmare(Solver):
             assert not evdepth_infinity
             # TODO: consider asserting that mplb_NO_m is not greater than search_best_rq_NO_m,
             #       and it's not double inf.
-            if solver_utils.fp_eq_tup(mplb_NO_m, search_best_rq_NO_m):
+            # if solver_utils.fp_eq_tup(mplb_NO_m, search_best_rq_NO_m):
+            # WARN: if make any intervening assignments to either variable below, will have to switch
+            #       back to comparing their values for equality.
+            if (mplb_NO_m is search_best_rq_NO_m):
                 evdepth = inf
                 cache_answer = (evdepth, False, search_best_rq)
             else:
