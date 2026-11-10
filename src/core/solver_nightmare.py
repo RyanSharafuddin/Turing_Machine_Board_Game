@@ -506,9 +506,8 @@ class Solver_Nightmare(Solver):
                 min_round_depth = t_evdepth
 
             if (true_needs_update or false_needs_update):
-                # TODO: is this ever not the case? Just curious.
-                currnode_LB_rq_NO_m = self._cost_calculator(
-                    p_tup, (f_lower_bound, t_lower_bound)
+                currnode_LB_rq_NO_m = (
+                    lb_component_F[0] + lb_component_T[0], lb_component_F[1] + lb_component_T[1]
                 )
 
             if (f_evdepth == inf) and (t_evdepth == inf):
