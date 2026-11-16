@@ -256,6 +256,17 @@ class Solver:
             current_cwa_representation = next(iterator, None)
         return True
 
+    def _calculate_sort_key(self, p_tup, cache_gs_F, cache_gs_T):
+        result_F = self._evaluations_cache.get(cache_gs_F, self.never_seen_cache_res)
+        result_T = self._evaluations_cache.get(cache_gs_T, self.never_seen_cache_res)
+        lb_F = result_F[-1]
+        lb_T = result_T[-1]
+        lb_move = solver_utils.calculate_expected_rq_wo_curr_move(p_tup, (lb_F, lb_T))
+        # TODO: try other things, like taking into account upper bound or evdepth.
+        #       or appending a 'traditional' sort key.
+        # NOTE: if calculate upper bound and both evdepths are inf, then no need to calculate lower bound.
+        return lb_move
+
     # useless_queries = 0
     # useful_queries = 0
     def create_move_info(
@@ -325,8 +336,9 @@ class Solver:
         cache_gs_T = self.convert_working_gs_to_cache_gs(game_state_true, *gs_convert_args)
         cache_gs_tuple = (cache_gs_F, cache_gs_T)
         if begin_round:
-            cwa_set_len_F = num_combos_currently - cwa_set_len_T # only used in calculating sort key
-            sort_key = self._heuristic_func(p_tuple, cwa_set_len_F, cwa_set_len_T, cwa_set_F, cwa_set_T)
+            # cwa_set_len_F = num_combos_currently - cwa_set_len_T # only used in calculating sort key
+            # sort_key = self._heuristic_func(p_tuple, cwa_set_len_F, cwa_set_len_T, cwa_set_F, cwa_set_T)
+            sort_key = self._calculate_sort_key(p_tuple, cache_gs_F, cache_gs_T)
         else:
             sort_key = None
         return (move, gs_tuple, cache_gs_tuple, p_tuple, sort_key)
