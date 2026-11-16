@@ -83,11 +83,13 @@ class Solver_Nightmare(Solver):
         game_state: Game_State,
         qs_dict: dict[int:dict[int:Query_Info]],
         minimal_vs_list: list[int],
+        working_cwa_set_convert_cache,
         force_set_intersect=False
     ):
         # cwa_set representation_change Will have to implement a function to get length of set
         num_combos_currently = len(game_state.cwa_set)
         move_infos = []
+        gs_convert_args = (self, working_cwa_set_convert_cache)
         if game_state.proposal_used_this_round is None:
             next_num_queries = 1
             for (proposal, inner_dict) in qs_dict.items():
@@ -106,7 +108,8 @@ class Solver_Nightmare(Solver):
                                     next_num_queries,
                                     corresponding_q_info,
                                     move,
-                                    force_set_intersect=force_set_intersect
+                                    force_set_intersect,
+                                    gs_convert_args,
                                 )
                                 # TODO: get rid of the force_set_intersect argument and remove the not None check from this block only.
                                 # see the Small Improvements section of your todo document for more info.
@@ -115,7 +118,7 @@ class Solver_Nightmare(Solver):
                                 break # break outside if is okay b/c min_vs_list updated every begin-round state.
                         v_set >>= 1
                         verifier_index += 1
-            move_infos.sort(key = lambda mi: mi[3])
+            move_infos.sort(key = lambda mi: mi[4])
         else:
             next_num_queries = (game_state.num_queries_this_round + 1) % 3
             inner_dict_this_proposal = qs_dict.get(game_state.proposal_used_this_round)
@@ -136,7 +139,8 @@ class Solver_Nightmare(Solver):
                                 next_num_queries,
                                 corresponding_q_info,
                                 move,
-                                force_set_intersect=force_set_intersect
+                                force_set_intersect,
+                                gs_convert_args,
                             )
                             if move_info is not None:
                                 move_infos.append(move_info)
@@ -385,22 +389,18 @@ class Solver_Nightmare(Solver):
         min_round_depth = inf
         evdepth_infinity = False
         best_move = None
-        move_iterable = self.get_and_apply_moves(game_state, qs_dict, minimal_vs_list)
+        move_iterable = self.get_and_apply_moves(
+            game_state,
+            qs_dict,
+            minimal_vs_list,
+            working_cwa_set_convert_cache
+        )
         self.tasks_initialize(depth, move_iterable)
         for move_info in move_iterable:
             not_found_moves = False
-            (move, (f_state_Wgs, t_state_Wgs), p_tup, _) = move_info
+            (move, (f_state_Wgs, t_state_Wgs), (f_state_Cgs, t_state_Cgs), p_tup, _) = move_info
             (p_false, p_true) = p_tup
-            f_state_Cgs = self.convert_working_gs_to_cache_gs(
-                self,
-                f_state_Wgs,
-                working_cwa_set_convert_cache
-            )
-            t_state_Cgs = self.convert_working_gs_to_cache_gs(
-                self,
-                t_state_Wgs,
-                working_cwa_set_convert_cache
-            )
+            # WARN: still need to do this to prevent stale results.
             f_result_cache = self._evaluations_cache.get(f_state_Cgs, self.never_seen_cache_res)
             t_result_cache = self._evaluations_cache.get(t_state_Cgs, self.never_seen_cache_res)
             f_lower_bound = f_result_cache[-1]
@@ -659,17 +659,20 @@ class Solver_Nightmare(Solver):
         """
         A convenience function for converting a `working_game_state` to a cache_game_state (no permutation info needed). This is used by filter_cache.
         """
-        return self.convert_working_gs_to_cache_gs(self, working_game_state, dict())
+        return self.convert_working_gs_to_cache_gs(working_game_state, self, dict())
 
     def exist_moves(self, curr_working_gs):
         """
         Return True if there are any potentially useful moves to be made in this state with the current proposal_used_this_round. If said proposal is none, return True if there are useful moves to be made this round using any proposal.
         """
+        # TODO: make a version of this function which does not rely on get_and_apply_moves or on
+        #       create_move_info. See doc section "Small Improvements" item "exist_moves".
         minimal_vs_list = self.calc_min_vs_list(self, curr_working_gs)
         for mi in self.get_and_apply_moves(
             curr_working_gs,
             self.qs_dict,
             minimal_vs_list,
+            dict(),
             force_set_intersect=True
         ):
             return True
@@ -677,4 +680,10 @@ class Solver_Nightmare(Solver):
 
     def _easy_get_list_move_infos(self, working_gs):
         min_vs_list = self.calc_min_vs_list(self, working_gs)
-        return list(self.get_and_apply_moves(working_gs, self.qs_dict, min_vs_list, force_set_intersect=True))
+        return list(self.get_and_apply_moves(
+            working_gs,
+            self.qs_dict,
+            min_vs_list,
+            dict(),
+            force_set_intersect=True
+        ))

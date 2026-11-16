@@ -405,8 +405,8 @@ def _do_not_convert_gs(working_gs, *other_args):
     return working_gs
 
 def _convert_working_gs_to_cache_gs_nightmare_int(
-        nightmare_solver, # this is of type Solver_Nightmare, but don't import it here b/c would have to restructure a lot of things.
         working_gs: Game_State,
+        nightmare_solver, # this is of type Solver_Nightmare, but don't import it here b/c would have to restructure a lot of things.
         working_cwa_set_convert_cache : dict,
     ) -> Game_State :
     cache_bitset_canonical_form = working_cwa_set_convert_cache.get(working_gs.cwa_set)
@@ -429,8 +429,8 @@ def _convert_working_gs_to_cache_gs_nightmare_int(
     return cache_gs
 
 def _convert_working_gs_to_cache_gs_nightmare_nparray(
-        nightmare_solver, # this is of type Solver_Nightmare, but don't import it here b/c would have to restructure a lot of things.
         working_gs: Game_State,
+        nightmare_solver, # this is of type Solver_Nightmare, but don't import it here b/c would have to restructure a lot of things.
         working_cwa_set_convert_cache : dict,
     ) -> Game_State:
     cache_bitset_canonical_form = working_cwa_set_convert_cache.get(working_gs.cwa_set)

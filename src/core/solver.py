@@ -266,24 +266,41 @@ class Solver:
             q_info: Query_Info,
             move,
             force_set_intersect: bool,
+            gs_convert_args,
         ):
         """
         `num_queries_this_round`
             the number there *will* be after making this move.
         `force_set_intersect`
             if this is True, then this function will set intersect the q_info sets with the game state sets in order to determine which cwas are left in each case. (used in the filter_cache function, which does not update the qs_dict). If this is False, then it will only do the set intersect if game_state.proposal_used_this_round is not None. If it is None, it will just pull the cwa_sets straight from the qs dict, b/c the qs_dict was just updated at the beginning of the round.
+        `gs_convert_args`
+            The args (other than the working state itself) necessary to convert a working gs to a cache gs. Will be passed directly to self.convert_working_gs_to_cache_gs.
         WARN: could return None
+
+        Returns
+        -------
+            move:
+                i.e. (523, 0)
+
+            working_gs_tuple:
+                (wgs_false, wgs_true)
+
+            cache_gs_tuple:
+                (cgs_false, cgs_true)
+
+            p_tuple:
+                (p_false, p_true)
+
+            sort_key:
+                None if not begin-round state, otherwise TODO: fill in once finalize
         """
         # cwa_set representation_change
         # will need the function to intersect two sets as well as to see if a set is nonempty.
-        # NOTE: According to Python docs, if you mix a frozenset and a set in a binary operation, the result's
-        # type will match the type of the first operand.
-        # See https://docs.python.org/3/library/stdtypes.html#frozenset:~:text=Binary%20operations%20that%20mix%20set%20instances%20with%20frozenset%20return%20the%20type%20of%20the%20first%20operand.%20For%20example%3A%20frozenset(%27ab%27)%20%7C%20set(%27bc%27)%20returns%20an%20instance%20of%20frozenset.
-        # Therefore, all of the game states' cwa_sets created below are frozensets.
+        # Doc comment 2
         begin_round = game_state.proposal_used_this_round is None
         if((not begin_round) or force_set_intersect):
             cwa_set_T = game_state.cwa_set & q_info.cwa_set_true
-            # NOTE: bc working game states' cwa_sets are currently of type frozenset, taking the length of a cwa set is less expensive than taking their intersection, which is why true_cwa_set_len is calculated first and its value is used to potentially 'short-circuit' (return early, before doing the set intersection for cwa_set_if_false). If change type from frozenset to Python integer bitset or numpy Hashable array, this may no longer be true (will have to look into the performance of a numpy array 'population count', or see if there's an efficient way to get the population count of a Python integer). If getting the population count is more costly in that case, then you could do the set intersection first, and compare both the ints/numpy arrays to 0 (or the all 0 array) in order to short circuit out of doing a population count.
+            # Doc comment 3
             cwa_set_len_T = len(cwa_set_T)
             if not ((0 < cwa_set_len_T) and (cwa_set_len_T < num_combos_currently)):
                 return None # not a useful query
@@ -304,24 +321,28 @@ class Solver:
         game_state_false = Game_State(num_queries_this_round, proposal_used_this_round, cwa_set_F)
         game_state_true = Game_State(num_queries_this_round, proposal_used_this_round, cwa_set_T)
         gs_tuple = (game_state_false, game_state_true)
+        cache_gs_F = self.convert_working_gs_to_cache_gs(game_state_false, *gs_convert_args)
+        cache_gs_T = self.convert_working_gs_to_cache_gs(game_state_true, *gs_convert_args)
+        cache_gs_tuple = (cache_gs_F, cache_gs_T)
         if begin_round:
             cwa_set_len_F = num_combos_currently - cwa_set_len_T # only used in calculating sort key
             sort_key = self._heuristic_func(p_tuple, cwa_set_len_F, cwa_set_len_T, cwa_set_F, cwa_set_T)
         else:
             sort_key = None
-        return (move, gs_tuple, p_tuple, sort_key)
+        return (move, gs_tuple, cache_gs_tuple, p_tuple, sort_key)
 
     def get_and_apply_moves(self, game_state: Game_State, qs_dict: dict, force_set_intersect=False):
         """
-        Returns a list of move_infos, sorted in ascending order by their sort_key.
-        move is a tuple (proposal tuple, rc_index of verifier to query).
-        cost is a tuple (round cost, query cost)
+        Returns a list of move_infos (see create_move_info to see type of move_info).
+        If be
         See create_move_info function docstring for what force_set_intersect does.
         """
+        # TODO: don't put move infos with lower bounds so high that they need to be pruned in the list, so that sorting the list takes less time, but do keep track of the mplb of things you prune and return it. Ditto in nightmare mode.
         # calling len() to figure out num_combos_currently here so don't have to do it repeatedly inside loop
         # cwa_set representation_change Will have to implement a function to get length of set
         num_combos_currently = len(game_state.cwa_set)
         move_infos = []
+        gs_convert_args = (self.all_cwa_bitsets,) # TODO: set this as a constant somewhere
         if(game_state.proposal_used_this_round is None):
             # Yield all proposals b/c it's a new round.
             next_num_queries = 1
@@ -335,12 +356,13 @@ class Solver:
                         q_info,
                         move,
                         force_set_intersect,
+                        gs_convert_args,
                     )
                     # TODO: get rid of the force_set_intersect argument and remove the not None check from this block only.
                     # see the Small Improvements section of your todo document for more info.
                     if(move_info is not None):
                         move_infos.append(move_info)
-            move_infos.sort(key = lambda mi: mi[3])
+            move_infos.sort(key = lambda mi: mi[4])
         else:
             # There is an existing proposal that you've used in this game state that you can use again without incurring a round cost.
             inner_dict_this_proposal = qs_dict.get(game_state.proposal_used_this_round)
@@ -355,6 +377,7 @@ class Solver:
                         q_info,
                         move,
                         force_set_intersect,
+                        gs_convert_args,
                     )
                     if(move_info is not None):
                         move_infos.append(move_info)
@@ -478,12 +501,7 @@ class Solver:
 
         if is_begin_round_state:
             if (round_depth == 0):
-                # either evdepth was -1 before, or it was 0 before and cache_result was pruned.
-                # if it were -1 before, then we would have checked 1 answer and pruned if necessary,
-                # therefore, if we're here, vpt > (is_begin_round, 1) = (1, 1)
-                # If it were 0 before and cache result was pruned, then the lower bound stored
-                # in cache was (1, 1), and the caller would have checked that vpt > (1, 1)
-                # Therefore, if code is at this point, vpt > (1, 1)
+                # Doc comment 1
                 assert solver_utils.roughly_gt_2tup(vpt, self.double_one)\
                     # , f"\n{call_id = }"
                 # TODO: profile memory and time effects of commenting out below line.
@@ -507,10 +525,9 @@ class Solver:
         self.tasks_initialize(depth, move_iterable)
         for move_info in move_iterable:
             not_found_moves = False
-            (move, (f_state_Wgs, t_state_Wgs), p_tup, _) = move_info
+            (move, (f_state_Wgs, t_state_Wgs), (f_state_Cgs, t_state_Cgs), p_tup, _) = move_info
             (p_false, p_true) = p_tup
-            f_state_Cgs = self.convert_working_gs_to_cache_gs(f_state_Wgs, self.all_cwa_bitsets)
-            t_state_Cgs = self.convert_working_gs_to_cache_gs(t_state_Wgs, self.all_cwa_bitsets)
+            # WARN: still need to do this to prevent stale results.
             f_result_cache = self._evaluations_cache.get(f_state_Cgs, self.never_seen_cache_res)
             t_result_cache = self._evaluations_cache.get(t_state_Cgs, self.never_seen_cache_res)
             f_lower_bound = f_result_cache[-1]
@@ -1340,6 +1357,8 @@ class Solver:
         """
         Return True if there are any potentially useful moves to be made in this state with the current proposal_used_this_round. If said proposal is None, return True if there are useful moves to be made this round using any proposal.
         """
+        # TODO: make a version of this function which does not rely on get_and_apply_moves or on
+        #       create_move_info. See doc section "Small Improvements" item "exist_moves".
         for mi in self.get_and_apply_moves(curr_working_gs, self.qs_dict, force_set_intersect=True):
             return True
         return False
