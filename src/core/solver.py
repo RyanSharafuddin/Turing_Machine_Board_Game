@@ -265,7 +265,7 @@ class Solver:
         # TODO: try other things, like taking into account upper bound or evdepth.
         #       or appending a 'traditional' sort key.
         # NOTE: if calculate upper bound and both evdepths are inf, then no need to calculate lower bound.
-        return lb_move
+        return lb_move # WARN: See "subject to change" comment if change this
 
     # useless_queries = 0
     # useful_queries = 0
@@ -343,7 +343,14 @@ class Solver:
             sort_key = None
         return (move, gs_tuple, cache_gs_tuple, p_tuple, sort_key)
 
-    def get_and_apply_moves(self, game_state: Game_State, qs_dict: dict, force_set_intersect=False):
+    def get_and_apply_moves(
+            self,
+            game_state: Game_State,
+            qs_dict: dict,
+            vpt_NO_m,
+            mplb_NO_m,
+            force_set_intersect=False
+        ):
         """
         Returns a list of move_infos (see create_move_info to see type of move_info).
         If be
@@ -354,6 +361,7 @@ class Solver:
         # cwa_set representation_change Will have to implement a function to get length of set
         num_combos_currently = len(game_state.cwa_set)
         move_infos = []
+        moves_exist = False
         gs_convert_args = (self.all_cwa_bitsets,) # TODO: set this as a constant somewhere
         if(game_state.proposal_used_this_round is None):
             # Yield all proposals b/c it's a new round.
@@ -373,7 +381,13 @@ class Solver:
                     # TODO: get rid of the force_set_intersect argument and remove the not None check from this block only.
                     # see the Small Improvements section of your todo document for more info.
                     if(move_info is not None):
-                        move_infos.append(move_info)
+                        lb_move = move_info[4] # WARN: subject to change
+                        if solver_utils.roughly_lt_2tup(lb_move, vpt_NO_m): # not pruned
+                            move_infos.append(move_info)
+                        else: # pruned
+                            moves_exist = True
+                            if solver_utils.roughly_lt_2tup(lb_move, mplb_NO_m):
+                                mplb_NO_m = lb_move
             move_infos.sort(key = lambda mi: mi[4])
         else:
             # There is an existing proposal that you've used in this game state that you can use again without incurring a round cost.
@@ -393,7 +407,8 @@ class Solver:
                     )
                     if(move_info is not None):
                         move_infos.append(move_info)
-        return move_infos
+        moves_exist = moves_exist or bool(move_infos)
+        return (moves_exist, mplb_NO_m, move_infos)
 
     def tasks_initialize(self, depth, move_infos: list):
         if(depth < self.num_concurrent_tasks):
@@ -527,16 +542,19 @@ class Solver:
         search_best_rq_NO_m = solver_utils.subtract_move_cost_from_rq(search_best_rq, is_begin_round_state)
         search_curr_evdepth_LB_rq_NO_m = self.start_search_cost
         mplb_NO_m = search_best_rq_NO_m # minimum pruned lower bound.
-        not_found_moves = True
         beat_vertical_prune_threshold = False
         vpt_NO_m = solver_utils.subtract_move_cost_from_rq(vpt, is_begin_round_state)
         min_round_depth = inf
         evdepth_infinity = False
         best_move = None # NOTE: keep this, otherwise could reference best_move before definition.
-        move_iterable = self.get_and_apply_moves(game_state, qs_dict)
+        (moves_exist, mplb_NO_m, move_iterable) = self.get_and_apply_moves(
+            game_state,
+            qs_dict,
+            vpt_NO_m,
+            mplb_NO_m,
+        )
         self.tasks_initialize(depth, move_iterable)
         for move_info in move_iterable:
-            not_found_moves = False
             (move, (f_state_Wgs, t_state_Wgs), (f_state_Cgs, t_state_Cgs), p_tup, _) = move_info
             (p_false, p_true) = p_tup
             # WARN: still need to do this to prevent stale results.
@@ -670,7 +688,7 @@ class Solver:
             ,f"\n{search_curr_evdepth_LB_rq_NO_m = }\n{search_best_rq_NO_m            = }\n{game_state = }\n{round_depth = }"
             # ,f"\n{call_id = }\n{search_curr_evdepth_LB_rq_NO_m = }\n{search_best_rq_NO_m            = }\n{game_state = }\n{round_depth = }"
 
-        if not_found_moves:
+        if not moves_exist:
             new_gs = Game_State(0, None, game_state.cwa_set)
             new_gs_cache_state = Game_State(0, None, cache_game_state.cwa_set)
             new_gs_cache_result = self._evaluations_cache.setdefault(
@@ -1296,6 +1314,9 @@ class Solver:
         """
         return self.convert_working_gs_to_cache_gs(working_game_state, self.all_cwa_bitsets)
     def _easy_get_list_move_infos(self, working_gs:Game_State):
+        raise NotImplementedError(
+            "Haven't updated this to work with the new get_and_apply_moves function yet."
+        )
         return list(self.get_and_apply_moves(working_gs, self.qs_dict, force_set_intersect=True))
     def _handle_delete_eval(self, working_gs: Game_State, cache_gs: Game_State, warn=True):
         """
@@ -1371,6 +1392,11 @@ class Solver:
         """
         # TODO: make a version of this function which does not rely on get_and_apply_moves or on
         #       create_move_info. See doc section "Small Improvements" item "exist_moves".
-        for mi in self.get_and_apply_moves(curr_working_gs, self.qs_dict, force_set_intersect=True):
-            return True
-        return False
+        (moves_exist, _, _) = self.get_and_apply_moves(
+            curr_working_gs,
+            self.qs_dict,
+            self.double_zero,
+            self.double_zero,
+            force_set_intersect=True
+        )
+        return moves_exist

@@ -84,11 +84,14 @@ class Solver_Nightmare(Solver):
         qs_dict: dict[int:dict[int:Query_Info]],
         minimal_vs_list: list[int],
         working_cwa_set_convert_cache,
+        vpt_NO_m,
+        mplb_NO_m,
         force_set_intersect=False
     ):
         # cwa_set representation_change Will have to implement a function to get length of set
         num_combos_currently = len(game_state.cwa_set)
         move_infos = []
+        moves_exist = False
         gs_convert_args = (self, working_cwa_set_convert_cache)
         if game_state.proposal_used_this_round is None:
             next_num_queries = 1
@@ -114,7 +117,13 @@ class Solver_Nightmare(Solver):
                                 # TODO: get rid of the force_set_intersect argument and remove the not None check from this block only.
                                 # see the Small Improvements section of your todo document for more info.
                                 if move_info is not None:
-                                    move_infos.append(move_info)
+                                    lb_move = move_info[4] # WARN: subject to change
+                                    if solver_utils.roughly_lt_2tup(lb_move, vpt_NO_m): # not pruned
+                                        move_infos.append(move_info)
+                                    else: # pruned
+                                        moves_exist = True
+                                        if solver_utils.roughly_lt_2tup(lb_move, mplb_NO_m):
+                                            mplb_NO_m = lb_move
                                 break # break outside if is okay b/c min_vs_list updated every begin-round state.
                         v_set >>= 1
                         verifier_index += 1
@@ -147,7 +156,8 @@ class Solver_Nightmare(Solver):
                                 break # Once (if) start updating minimal_vs_list on *every* call, can break outside of this if statement.
                     v_set >>= 1
                     verifier_index += 1
-        return move_infos
+        moves_exist = moves_exist or bool(move_infos)
+        return (moves_exist, mplb_NO_m, move_infos)
 
     def _convert_wgs_to_cache_gs_NO_reorder(self, working_game_state):
         """
@@ -383,21 +393,21 @@ class Solver_Nightmare(Solver):
         search_best_rq_NO_m = solver_utils.subtract_move_cost_from_rq(search_best_rq, is_begin_round_state)
         search_curr_evdepth_LB_rq_NO_m = self.start_search_cost
         mplb_NO_m = search_best_rq_NO_m
-        not_found_moves = True
         beat_vertical_prune_threshold = False
         vpt_NO_m = solver_utils.subtract_move_cost_from_rq(vpt, is_begin_round_state)
         min_round_depth = inf
         evdepth_infinity = False
         best_move = None
-        move_iterable = self.get_and_apply_moves(
+        (moves_exist, mplb_NO_m, move_iterable) = self.get_and_apply_moves(
             game_state,
             qs_dict,
             minimal_vs_list,
-            working_cwa_set_convert_cache
+            working_cwa_set_convert_cache,
+            vpt_NO_m,
+            mplb_NO_m,
         )
         self.tasks_initialize(depth, move_iterable)
         for move_info in move_iterable:
-            not_found_moves = False
             (move, (f_state_Wgs, t_state_Wgs), (f_state_Cgs, t_state_Cgs), p_tup, _) = move_info
             (p_false, p_true) = p_tup
             # WARN: still need to do this to prevent stale results.
@@ -552,7 +562,7 @@ class Solver_Nightmare(Solver):
             ),\
             f"\nlower bound NO m: {search_curr_evdepth_LB_rq_NO_m}\nbest so far NO m: {search_best_rq_NO_m}\n{game_state}"
 
-        if not_found_moves:
+        if not moves_exist:
             new_gs = Game_State(0, None, game_state.cwa_set)
             new_gs_cache_state = Game_State(0, None, cache_game_state.cwa_set)
             new_gs_cache_result = self._evaluations_cache.setdefault(
@@ -668,22 +678,26 @@ class Solver_Nightmare(Solver):
         # TODO: make a version of this function which does not rely on get_and_apply_moves or on
         #       create_move_info. See doc section "Small Improvements" item "exist_moves".
         minimal_vs_list = self.calc_min_vs_list(self, curr_working_gs)
-        for mi in self.get_and_apply_moves(
+        (moves_exist, _, _) = self.get_and_apply_moves(
             curr_working_gs,
             self.qs_dict,
             minimal_vs_list,
             dict(),
+            self.double_zero,
+            self.double_zero,
             force_set_intersect=True
-        ):
-            return True
-        return False
+        )
+        return moves_exist
 
     def _easy_get_list_move_infos(self, working_gs):
-        min_vs_list = self.calc_min_vs_list(self, working_gs)
-        return list(self.get_and_apply_moves(
+        minimal_vs_list = self.calc_min_vs_list(self, working_gs)
+        (_, _, move_infos) = self.get_and_apply_moves(
             working_gs,
             self.qs_dict,
-            min_vs_list,
+            minimal_vs_list,
             dict(),
+            self.double_inf,
+            self.double_inf,
             force_set_intersect=True
-        ))
+        )
+        return move_infos
