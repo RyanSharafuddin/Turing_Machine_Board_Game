@@ -368,7 +368,7 @@ class Solver:
         qs_dict,
         wgs,
         cache_gs,
-        prev_cache_result,
+        curr_cache_result,
         depth,
         round_depth,
     ):
@@ -381,9 +381,9 @@ class Solver:
             qs_dict           = qs_dict,
             wgs               = wgs,
             cache_gs          = cache_gs,
-            prev_cache_result = prev_cache_result,
+            curr_cache_result = curr_cache_result,
             vpt               = vpt_this_state,
-            check_one_answer  = (prev_cache_result[-1] is self.double_zero),
+            check_one_answer  = (curr_cache_result[-1] is self.double_zero),
             depth             = depth,
             round_depth       = round_depth,
         )
@@ -393,13 +393,12 @@ class Solver:
         qs_dict,
         wgs,
         cache_gs,
-        prev_cache_result,
+        curr_cache_result,
         vpt, # NOTE: This is NOT vpt_NO_m. Just vpt.
         check_one_answer,
         depth,
         round_depth,
     ):
-        curr_cache_result = prev_cache_result
         curr_cache_result_evdepth = curr_cache_result[0]
         curr_cache_result_pruned = curr_cache_result[1]
         while True:
@@ -537,7 +536,7 @@ class Solver:
                     qs_dict           = qs_dict,
                     wgs               = f_state_Wgs,
                     cache_gs          = f_state_Cgs,
-                    prev_cache_result = f_result_cache,
+                    curr_cache_result = f_result_cache,
                     depth             = depth,
                     round_depth       = round_depth,
                 )
@@ -567,7 +566,7 @@ class Solver:
                     qs_dict           = qs_dict,
                     wgs               = t_state_Wgs,
                     cache_gs          = t_state_Cgs,
-                    prev_cache_result = t_result_cache,
+                    curr_cache_result = t_result_cache,
                     depth             = depth,
                     round_depth       = round_depth,
                 )
@@ -657,7 +656,7 @@ class Solver:
                     qs_dict           = qs_dict,
                     wgs               = new_gs,
                     cache_gs          = new_gs_cache_state,
-                    prev_cache_result = new_gs_cache_result,
+                    curr_cache_result = new_gs_cache_result,
                     vpt               = vpt,
                     check_one_answer  = False,
                     depth             = depth,

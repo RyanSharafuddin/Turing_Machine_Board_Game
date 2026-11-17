@@ -193,7 +193,7 @@ class Solver_Nightmare(Solver):
         qs_dict,
         wgs,
         cache_gs,
-        prev_cache_result,
+        curr_cache_result,
         minimal_vs_list,
         working_cwa_set_convert_cache,
         depth,
@@ -217,9 +217,9 @@ class Solver_Nightmare(Solver):
             qs_dict                       = qs_dict,
             wgs                           = wgs,
             cache_gs                      = cache_gs,
-            prev_cache_result             = prev_cache_result,
+            curr_cache_result             = curr_cache_result,
             vpt                           = vpt_this_state,
-            check_one_answer              = (prev_cache_result[-1] is self.double_zero),
+            check_one_answer              = (curr_cache_result[-1] is self.double_zero),
             minimal_vs_list               = minimal_vs_list,
             working_cwa_set_convert_cache = working_cwa_set_convert_cache,
             depth                         = depth,
@@ -234,7 +234,7 @@ class Solver_Nightmare(Solver):
         qs_dict,
         wgs,
         cache_gs,
-        prev_cache_result,
+        curr_cache_result,
         minimal_vs_list,
         working_cwa_set_convert_cache,
         depth,
@@ -255,9 +255,9 @@ class Solver_Nightmare(Solver):
             qs_dict                       = qs_dict,
             wgs                           = wgs,
             cache_gs                      = cache_gs,
-            prev_cache_result             = prev_cache_result,
+            curr_cache_result             = curr_cache_result,
             vpt                           = vpt_this_state,
-            check_one_answer              = (prev_cache_result[-1] is self.double_zero),
+            check_one_answer              = (curr_cache_result[-1] is self.double_zero),
             minimal_vs_list               = minimal_vs_list,
             working_cwa_set_convert_cache = working_cwa_set_convert_cache,
             depth                         = depth,
@@ -269,7 +269,7 @@ class Solver_Nightmare(Solver):
         qs_dict,
         wgs,
         cache_gs,
-        prev_cache_result,
+        curr_cache_result,
         vpt,
         check_one_answer, # False for new_cache_gs
         minimal_vs_list,  # None for new_cache_gs
@@ -282,7 +282,6 @@ class Solver_Nightmare(Solver):
         ------
         (cache_result, calc_pruned)
         """
-        curr_cache_result = prev_cache_result
         curr_cache_result_evdepth = curr_cache_result[0]
         curr_cache_result_pruned = curr_cache_result[1]
         while True:
@@ -433,7 +432,7 @@ class Solver_Nightmare(Solver):
                     qs_dict                       = qs_dict,
                     wgs                           = f_state_Wgs,
                     cache_gs                      = f_state_Cgs,
-                    prev_cache_result             = f_result_cache,
+                    curr_cache_result             = f_result_cache,
                     minimal_vs_list               = minimal_vs_list,
                     working_cwa_set_convert_cache = working_cwa_set_convert_cache,
                     depth                         = depth,
@@ -479,7 +478,7 @@ class Solver_Nightmare(Solver):
                     qs_dict                       = qs_dict,
                     wgs                           = t_state_Wgs,
                     cache_gs                      = t_state_Cgs,
-                    prev_cache_result             = t_result_cache,
+                    curr_cache_result             = t_result_cache,
                     minimal_vs_list               = minimal_vs_list,
                     working_cwa_set_convert_cache = working_cwa_set_convert_cache,
                     depth                         = depth,
@@ -573,7 +572,7 @@ class Solver_Nightmare(Solver):
                     qs_dict                       = qs_dict,
                     wgs                           = new_gs,
                     cache_gs                      = new_gs_cache_state,
-                    prev_cache_result             = new_gs_cache_result,
+                    curr_cache_result             = new_gs_cache_result,
                     vpt                           = vpt,
                     check_one_answer              = False,
                     minimal_vs_list               = None, # next invocation will recalculate minimal_vs_list.
