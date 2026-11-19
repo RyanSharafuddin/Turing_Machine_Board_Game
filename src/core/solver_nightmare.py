@@ -86,11 +86,13 @@ class Solver_Nightmare(Solver):
         working_cwa_set_convert_cache,
         vpt_NO_m,
         mplb_NO_m,
+        desired_r_depth,
         force_set_intersect=False
     ):
         # cwa_set representation_change Will have to implement a function to get length of set
         num_combos_currently = len(game_state.cwa_set)
-        move_infos = []
+        move_infos_MAY_update = []
+        move_infos_NO_update = []
         moves_exist = False
         gs_convert_args = (self, working_cwa_set_convert_cache)
         if game_state.proposal_used_this_round is None:
@@ -117,9 +119,16 @@ class Solver_Nightmare(Solver):
                                 # TODO: get rid of the force_set_intersect argument and remove the not None check from this block only.
                                 # see the Small Improvements section of your todo document for more info.
                                 if move_info is not None:
-                                    lb_move = move_info[4] # WARN: subject to change
+                                    lb_move = move_info[5] # WARN: subject to change
                                     if solver_utils.roughly_lt_2tup(lb_move, vpt_NO_m): # not pruned
-                                        move_infos.append(move_info)
+                                        (result_F, result_T) = move_info[4]
+                                        if (
+                                            self._get_needs_update(result_F, desired_r_depth)
+                                            or self._get_needs_update(result_T, desired_r_depth)
+                                            ):
+                                            move_infos_MAY_update.append(move_info)
+                                        else:
+                                            move_infos_NO_update.append(move_info)
                                     else: # pruned
                                         moves_exist = True
                                         if solver_utils.roughly_lt_2tup(lb_move, mplb_NO_m):
@@ -127,12 +136,13 @@ class Solver_Nightmare(Solver):
                                 break # break outside if is okay b/c min_vs_list updated every begin-round state.
                         v_set >>= 1
                         verifier_index += 1
-            move_infos.sort(key = lambda mi: mi[4])
+            move_infos_MAY_update.sort(key = lambda mi: mi[5])
+            moves_exist = moves_exist or bool(move_infos_MAY_update) or bool(move_infos_NO_update)
         else:
             next_num_queries = (game_state.num_queries_this_round + 1) % 3
             inner_dict_this_proposal = qs_dict.get(game_state.proposal_used_this_round)
             if inner_dict_this_proposal is None:
-                return move_infos # returning empty move_infos list b/c no moves
+                return move_infos_MAY_update # returning empty move_infos list b/c no moves
             for v_set in minimal_vs_list:
                 # hit or exhaust v_set
                 verifier_index = 0
@@ -152,12 +162,19 @@ class Solver_Nightmare(Solver):
                                 gs_convert_args,
                             )
                             if move_info is not None:
-                                move_infos.append(move_info)
+                                move_infos_MAY_update.append(move_info)
                                 break # Once (if) start updating minimal_vs_list on *every* call, can break outside of this if statement.
                     v_set >>= 1
                     verifier_index += 1
-        moves_exist = moves_exist or bool(move_infos)
-        return (moves_exist, mplb_NO_m, move_infos)
+            moves_exist = bool(move_infos_MAY_update)
+        return (
+            moves_exist,
+            mplb_NO_m,
+            (
+                move_infos_NO_update,
+                move_infos_MAY_update
+            )
+        )
 
     def _convert_wgs_to_cache_gs_NO_reorder(self, working_game_state):
         """
@@ -398,17 +415,32 @@ class Solver_Nightmare(Solver):
         min_round_depth = inf
         evdepth_infinity = False
         best_move = None
-        (moves_exist, mplb_NO_m, move_iterable) = self.get_and_apply_moves(
+        (
+            moves_exist,
+            mplb_NO_m,
+            (
+                mi_NO_update,
+                mi_MAY_update,
+            )
+        ) = self.get_and_apply_moves(
             game_state,
             qs_dict,
             minimal_vs_list,
             working_cwa_set_convert_cache,
             vpt_NO_m,
             mplb_NO_m,
+            round_depth,
         )
-        self.tasks_initialize(depth, move_iterable)
-        for move_info in move_iterable:
-            (move, (f_state_Wgs, t_state_Wgs), (f_state_Cgs, t_state_Cgs), p_tup, _) = move_info
+        self.tasks_initialize(depth, mi_MAY_update)
+        for move_info in chain(mi_NO_update, mi_MAY_update):
+            (
+                move,
+                (f_state_Wgs, t_state_Wgs),
+                (f_state_Cgs, t_state_Cgs),
+                p_tup,
+                _,
+                _
+            ) = move_info
             (p_false, p_true) = p_tup
             # WARN: still need to do this to prevent stale results.
             f_result_cache = self._evaluations_cache.get(f_state_Cgs, self.never_seen_cache_res)
@@ -685,11 +717,15 @@ class Solver_Nightmare(Solver):
             dict(),
             self.double_zero,
             self.double_zero,
+            -1,
             force_set_intersect=True
         )
         return moves_exist
 
     def _easy_get_list_move_infos(self, working_gs):
+        raise NotImplementedError(
+            "Haven't updated this to work with the new get_and_apply_moves function yet."
+        )
         minimal_vs_list = self.calc_min_vs_list(self, working_gs)
         (_, _, move_infos) = self.get_and_apply_moves(
             working_gs,

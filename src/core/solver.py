@@ -1,6 +1,7 @@
 import time, git
 from typing import NamedTuple
 from fractions import Fraction
+from itertools import chain
 import numpy as np
 from . import rules, config, solver_utils
 from .definitions import *
@@ -256,16 +257,25 @@ class Solver:
             current_cwa_representation = next(iterator, None)
         return True
 
-    def _calculate_sort_key(self, p_tup, cache_gs_F, cache_gs_T):
+    @staticmethod
+    def _get_needs_update(cache_result, desired_round_depth) -> bool:
+        evdepth = cache_result[0]
+        pruned = cache_result[1]
+        return ((evdepth < desired_round_depth) or (pruned and (evdepth == desired_round_depth)))
+
+    def _calc_sk_plus(self, p_tup, cache_gs_F, cache_gs_T):
+        """
+        Returns
+        -------
+        (sort_key, (cache_result_F, cache_result_T))
+        """
         result_F = self._evaluations_cache.get(cache_gs_F, self.never_seen_cache_res)
         result_T = self._evaluations_cache.get(cache_gs_T, self.never_seen_cache_res)
         lb_F = result_F[-1]
         lb_T = result_T[-1]
-        lb_move = solver_utils.calculate_expected_rq_wo_curr_move(p_tup, (lb_F, lb_T))
-        # TODO: try other things, like taking into account upper bound or evdepth.
-        #       or appending a 'traditional' sort key.
         # NOTE: if calculate upper bound and both evdepths are inf, then no need to calculate lower bound.
-        return lb_move # WARN: See "subject to change" comment if change this
+        lb_move = solver_utils.calculate_expected_rq_wo_curr_move(p_tup, (lb_F, lb_T))
+        return (lb_move, (result_F, result_T)) # WARN: See "subject to change" comment if change this
 
     # useless_queries = 0
     # useful_queries = 0
@@ -288,7 +298,7 @@ class Solver:
             The args (other than the working state itself) necessary to convert a working gs to a cache gs. Will be passed directly to self.convert_working_gs_to_cache_gs.
         WARN: could return None
 
-        Returns
+        Returns # TODO: update the whole returns part once finalize
         -------
             move:
                 i.e. (523, 0)
@@ -338,10 +348,18 @@ class Solver:
         if begin_round:
             # cwa_set_len_F = num_combos_currently - cwa_set_len_T # only used in calculating sort key
             # sort_key = self._heuristic_func(p_tuple, cwa_set_len_F, cwa_set_len_T, cwa_set_F, cwa_set_T)
-            sort_key = self._calculate_sort_key(p_tuple, cache_gs_F, cache_gs_T)
+            (sort_key, result_tup) = self._calc_sk_plus(p_tuple, cache_gs_F, cache_gs_T)
         else:
             sort_key = None
-        return (move, gs_tuple, cache_gs_tuple, p_tuple, sort_key)
+            result_tup = None
+        return (
+            move,
+            gs_tuple,
+            cache_gs_tuple,
+            p_tuple,
+            result_tup,
+            sort_key
+        )
 
     def get_and_apply_moves(
             self,
@@ -349,6 +367,7 @@ class Solver:
             qs_dict: dict,
             vpt_NO_m,
             mplb_NO_m,
+            desired_r_depth,
             force_set_intersect=False
         ):
         """
@@ -360,7 +379,8 @@ class Solver:
         # calling len() to figure out num_combos_currently here so don't have to do it repeatedly inside loop
         # cwa_set representation_change Will have to implement a function to get length of set
         num_combos_currently = len(game_state.cwa_set)
-        move_infos = []
+        move_infos_MAY_update = []
+        move_infos_NO_update = []
         moves_exist = False
         gs_convert_args = (self.all_cwa_bitsets,) # TODO: set this as a constant somewhere
         if(game_state.proposal_used_this_round is None):
@@ -381,14 +401,22 @@ class Solver:
                     # TODO: get rid of the force_set_intersect argument and remove the not None check from this block only.
                     # see the Small Improvements section of your todo document for more info.
                     if(move_info is not None):
-                        lb_move = move_info[4] # WARN: subject to change
+                        lb_move = move_info[5] # WARN: subject to change
                         if solver_utils.roughly_lt_2tup(lb_move, vpt_NO_m): # not pruned
-                            move_infos.append(move_info)
+                            (result_F, result_T) = move_info[4]
+                            if (
+                                self._get_needs_update(result_F, desired_r_depth)
+                                or self._get_needs_update(result_T, desired_r_depth)
+                                ):
+                                move_infos_MAY_update.append(move_info)
+                            else:
+                                move_infos_NO_update.append(move_info)
                         else: # pruned
                             moves_exist = True
                             if solver_utils.roughly_lt_2tup(lb_move, mplb_NO_m):
                                 mplb_NO_m = lb_move
-            move_infos.sort(key = lambda mi: mi[4])
+            move_infos_MAY_update.sort(key = lambda mi: mi[5])
+            moves_exist = moves_exist or bool(move_infos_MAY_update) or bool(move_infos_NO_update)
         else:
             # There is an existing proposal that you've used in this game state that you can use again without incurring a round cost.
             inner_dict_this_proposal = qs_dict.get(game_state.proposal_used_this_round)
@@ -406,9 +434,16 @@ class Solver:
                         gs_convert_args,
                     )
                     if(move_info is not None):
-                        move_infos.append(move_info)
-        moves_exist = moves_exist or bool(move_infos)
-        return (moves_exist, mplb_NO_m, move_infos)
+                        move_infos_MAY_update.append(move_info)
+            moves_exist = bool(move_infos_MAY_update)
+        return (
+            moves_exist,
+            mplb_NO_m,
+            (
+                move_infos_NO_update,
+                move_infos_MAY_update
+            )
+        )
 
     def tasks_initialize(self, depth, move_infos: list):
         if(depth < self.num_concurrent_tasks):
@@ -547,15 +582,30 @@ class Solver:
         min_round_depth = inf
         evdepth_infinity = False
         best_move = None # NOTE: keep this, otherwise could reference best_move before definition.
-        (moves_exist, mplb_NO_m, move_iterable) = self.get_and_apply_moves(
+        (
+            moves_exist,
+            mplb_NO_m,
+            (
+                mi_NO_update,
+                mi_MAY_update,
+            )
+        ) = self.get_and_apply_moves(
             game_state,
             qs_dict,
             vpt_NO_m,
             mplb_NO_m,
+            round_depth,
         )
-        self.tasks_initialize(depth, move_iterable)
-        for move_info in move_iterable:
-            (move, (f_state_Wgs, t_state_Wgs), (f_state_Cgs, t_state_Cgs), p_tup, _) = move_info
+        self.tasks_initialize(depth, mi_MAY_update)
+        for move_info in chain(mi_NO_update, mi_MAY_update):
+            (
+                move,
+                (f_state_Wgs, t_state_Wgs),
+                (f_state_Cgs, t_state_Cgs),
+                p_tup,
+                _,
+                _
+            ) = move_info
             (p_false, p_true) = p_tup
             # WARN: still need to do this to prevent stale results.
             f_result_cache = self._evaluations_cache.get(f_state_Cgs, self.never_seen_cache_res)
@@ -1397,6 +1447,7 @@ class Solver:
             self.qs_dict,
             self.double_zero,
             self.double_zero,
+            -1,
             force_set_intersect=True
         )
         return moves_exist
