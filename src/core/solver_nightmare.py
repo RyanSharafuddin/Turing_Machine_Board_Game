@@ -119,7 +119,7 @@ class Solver_Nightmare(Solver):
                                 # TODO: get rid of the force_set_intersect argument and remove the not None check from this block only.
                                 # see the Small Improvements section of your todo document for more info.
                                 if move_info is not None:
-                                    lb_move = move_info[5] # WARN: subject to change
+                                    lb_move = move_info[6] # WARN: subject to change
                                     if solver_utils.roughly_lt_2tup(lb_move, vpt_NO_m): # not pruned
                                         (result_F, result_T) = move_info[4]
                                         if (
@@ -432,29 +432,39 @@ class Solver_Nightmare(Solver):
             round_depth,
         )
         self.tasks_initialize(depth, mi_MAY_update)
-        for move_info in chain(mi_NO_update, mi_MAY_update):
+        for (may_update, move_info) in self._custom_chain(mi_NO_update, mi_MAY_update):
             (
                 move,
                 (f_state_Wgs, t_state_Wgs),
                 (f_state_Cgs, t_state_Cgs),
                 p_tup,
-                _,
-                _
+                (f_result_cache, t_result_cache), # cache_result_tuple | (None, None)
+                _, # sort_key (currently move lower bound)
+                currnode_LB_rq_NO_m,
             ) = move_info
             (p_false, p_true) = p_tup
-            # WARN: still need to do this to prevent stale results.
-            f_result_cache = self._evaluations_cache.get(f_state_Cgs, self.never_seen_cache_res)
-            t_result_cache = self._evaluations_cache.get(t_state_Cgs, self.never_seen_cache_res)
-            f_lower_bound = f_result_cache[-1]
-            t_lower_bound = t_result_cache[-1]
+            if may_update:
+                # WARN: still need to do this to prevent stale results.
+                f_result_cache = self._evaluations_cache.get(f_state_Cgs, self.never_seen_cache_res)
+                t_result_cache = self._evaluations_cache.get(t_state_Cgs, self.never_seen_cache_res)
+                f_lower_bound = f_result_cache[-1]
+                t_lower_bound = t_result_cache[-1]
+                (
+                    lb_component_F,
+                    lb_component_T,
+                    currnode_LB_rq_NO_m
+                ) = solver_utils.get_expected_with_components(
+                    p_tup, (f_lower_bound, t_lower_bound)
+                )
+            # else:
+            #     # Not strictly necessary, but this will alert you to bugs arising from use of
+            #     # either of these variables in the case where no need update.
+            #     f_lower_bound = None
+            #     t_lower_bound = None
+            #     lb_component_F = None
+            #     lb_component_T = None
 
-            (
-                lb_component_F,
-                lb_component_T,
-                currnode_LB_rq_NO_m
-            ) = solver_utils.get_expected_with_components(
-                p_tup, (f_lower_bound, t_lower_bound)
-            )
+
             # LABEL: Prune Before Block
             if solver_utils.roughly_geq_2tup(currnode_LB_rq_NO_m, vpt_NO_m):
                 if solver_utils.roughly_gt_2tup(mplb_NO_m, currnode_LB_rq_NO_m):
@@ -462,85 +472,91 @@ class Solver_Nightmare(Solver):
                 if depth < self.num_concurrent_tasks:
                     self.progress.update(self.depth_to_tasks_l[depth], advance=1)
                 continue
-            f_evdepth = f_result_cache[0]
-            f_cache_pruned = f_result_cache[1]
-            false_needs_update = (
-                (f_evdepth < round_depth) or (f_cache_pruned and (f_evdepth == round_depth))
-            )
-            if false_needs_update:
-                f_and_t_cache_states_equal = (f_state_Cgs.cwa_set == t_state_Cgs.cwa_set)
-                (f_result_cache, calc_pruned) = self._update_first_state(
-                    f_cgs_eq_t_cgs                = f_and_t_cache_states_equal,
-                    other_lb_component            = lb_component_T,
-                    p_this_gs                     = p_false,
-                    vpt_NO_m                      = vpt_NO_m,
-                    qs_dict                       = qs_dict,
-                    wgs                           = f_state_Wgs,
-                    cache_gs                      = f_state_Cgs,
-                    curr_cache_result             = f_result_cache,
-                    minimal_vs_list               = minimal_vs_list,
-                    working_cwa_set_convert_cache = working_cwa_set_convert_cache,
-                    depth                         = depth,
-                    round_depth                   = round_depth,
-                )
-                # LABEL: Prune False
-                f_lower_bound = f_result_cache[-1]
-                lb_component_F = solver_utils.mul_2tup_by_p(f_lower_bound, p_false)
-                if f_and_t_cache_states_equal:
-                    t_result_cache = f_result_cache
-                    t_lower_bound = f_lower_bound
-                    lb_component_T = lb_component_F
-                else:
-                    # NOTE: A time consuming assert. I'm pretty sure it's always True anyway.
-                    #       However, this may be False once you start using a LRU cache,
-                    #       and in that case, will have to recalculate currnode lower bound
-                    #       (or calculate vpt_true based on f_lower_bound) and
-                    #       use that to see if this move can be pruned.
-                    assert (
-                        self._evaluations_cache.get(t_state_Cgs, self.never_seen_cache_res) is t_result_cache
-                    )
-                if calc_pruned:
-                    currnode_LB_rq_NO_m = (
-                        lb_component_F[0] + lb_component_T[0], lb_component_F[1] + lb_component_T[1]
-                    )
-                    if solver_utils.roughly_gt_2tup(mplb_NO_m, currnode_LB_rq_NO_m):
-                        mplb_NO_m = currnode_LB_rq_NO_m
-                    if depth < self.num_concurrent_tasks:
-                        self.progress.update(self.depth_to_tasks_l[depth], advance=1)
-                    continue
-                f_evdepth = f_result_cache[0]
 
-            t_evdepth = t_result_cache[0]
-            t_cache_pruned = t_result_cache[1]
-            true_needs_update = (
-                (t_evdepth < round_depth) or (t_cache_pruned and (t_evdepth == round_depth))
-            )
-            if true_needs_update:
-                (t_result_cache, calc_pruned) = self._update_second_state(
-                    other_lb_component            = lb_component_F,
-                    p_this_gs                     = p_true,
-                    vpt_NO_m                      = vpt_NO_m,
-                    qs_dict                       = qs_dict,
-                    wgs                           = t_state_Wgs,
-                    cache_gs                      = t_state_Cgs,
-                    curr_cache_result             = t_result_cache,
-                    minimal_vs_list               = minimal_vs_list,
-                    working_cwa_set_convert_cache = working_cwa_set_convert_cache,
-                    depth                         = depth,
-                    round_depth                   = round_depth,
+            f_evdepth = f_result_cache[0]
+            if may_update:
+                f_cache_pruned = f_result_cache[1]
+                false_needs_update = (
+                    (f_evdepth < round_depth) or (f_cache_pruned and (f_evdepth == round_depth))
                 )
-                # LABEL: Prune True
-                t_lower_bound = t_result_cache[-1]
-                lb_component_T = solver_utils.mul_2tup_by_p(t_lower_bound, p_true)
-                if calc_pruned:
-                    currnode_LB_rq_NO_m = (
-                        lb_component_F[0] + lb_component_T[0], lb_component_F[1] + lb_component_T[1]
+                if false_needs_update:
+                    f_and_t_cache_states_equal = (f_state_Cgs.cwa_set == t_state_Cgs.cwa_set)
+                    (f_result_cache, calc_pruned) = self._update_first_state(
+                        f_cgs_eq_t_cgs                = f_and_t_cache_states_equal,
+                        other_lb_component            = lb_component_T,
+                        p_this_gs                     = p_false,
+                        vpt_NO_m                      = vpt_NO_m,
+                        qs_dict                       = qs_dict,
+                        wgs                           = f_state_Wgs,
+                        cache_gs                      = f_state_Cgs,
+                        curr_cache_result             = f_result_cache,
+                        minimal_vs_list               = minimal_vs_list,
+                        working_cwa_set_convert_cache = working_cwa_set_convert_cache,
+                        depth                         = depth,
+                        round_depth                   = round_depth,
                     )
-                    if solver_utils.roughly_gt_2tup(mplb_NO_m, currnode_LB_rq_NO_m):
-                        mplb_NO_m = currnode_LB_rq_NO_m
-                    if depth < self.num_concurrent_tasks:
-                        self.progress.update(self.depth_to_tasks_l[depth], advance=1)
-                    continue
+                    # LABEL: Prune False
+                    f_lower_bound = f_result_cache[-1]
+                    lb_component_F = solver_utils.mul_2tup_by_p(f_lower_bound, p_false)
+                    if f_and_t_cache_states_equal:
+                        t_result_cache = f_result_cache
+                        t_lower_bound = f_lower_bound
+                        lb_component_T = lb_component_F
+                    else:
+                        # NOTE: A time consuming assert. I'm pretty sure it's always True anyway.
+                        #       However, this may be False once you start using a LRU cache,
+                        #       and in that case, will have to recalculate currnode lower bound
+                        #       (or calculate vpt_true based on f_lower_bound) and
+                        #       use that to see if this move can be pruned.
+                        assert (
+                            self._evaluations_cache.get(t_state_Cgs, self.never_seen_cache_res) is t_result_cache
+                        )
+                    if calc_pruned:
+                        currnode_LB_rq_NO_m = (
+                            lb_component_F[0] + lb_component_T[0], lb_component_F[1] + lb_component_T[1]
+                        )
+                        if solver_utils.roughly_gt_2tup(mplb_NO_m, currnode_LB_rq_NO_m):
+                            mplb_NO_m = currnode_LB_rq_NO_m
+                        if depth < self.num_concurrent_tasks:
+                            self.progress.update(self.depth_to_tasks_l[depth], advance=1)
+                        continue
+                    f_evdepth = f_result_cache[0]
+
+                t_evdepth = t_result_cache[0]
+                t_cache_pruned = t_result_cache[1]
+                true_needs_update = (
+                    (t_evdepth < round_depth) or (t_cache_pruned and (t_evdepth == round_depth))
+                )
+                if true_needs_update:
+                    (t_result_cache, calc_pruned) = self._update_second_state(
+                        other_lb_component            = lb_component_F,
+                        p_this_gs                     = p_true,
+                        vpt_NO_m                      = vpt_NO_m,
+                        qs_dict                       = qs_dict,
+                        wgs                           = t_state_Wgs,
+                        cache_gs                      = t_state_Cgs,
+                        curr_cache_result             = t_result_cache,
+                        minimal_vs_list               = minimal_vs_list,
+                        working_cwa_set_convert_cache = working_cwa_set_convert_cache,
+                        depth                         = depth,
+                        round_depth                   = round_depth,
+                    )
+                    # LABEL: Prune True
+                    t_lower_bound = t_result_cache[-1]
+                    lb_component_T = solver_utils.mul_2tup_by_p(t_lower_bound, p_true)
+                    if calc_pruned:
+                        currnode_LB_rq_NO_m = (
+                            lb_component_F[0] + lb_component_T[0], lb_component_F[1] + lb_component_T[1]
+                        )
+                        if solver_utils.roughly_gt_2tup(mplb_NO_m, currnode_LB_rq_NO_m):
+                            mplb_NO_m = currnode_LB_rq_NO_m
+                        if depth < self.num_concurrent_tasks:
+                            self.progress.update(self.depth_to_tasks_l[depth], advance=1)
+                        continue
+                    t_evdepth = t_result_cache[0]
+            else:
+                false_needs_update = False
+                true_needs_update = False
                 t_evdepth = t_result_cache[0]
 
             beat_vertical_prune_threshold = True
@@ -554,6 +570,7 @@ class Solver_Nightmare(Solver):
                     lb_component_F[0] + lb_component_T[0], lb_component_F[1] + lb_component_T[1]
                 )
 
+            # TODO: if not may need update, once move info has upper bound, don't calculate this
             if (f_evdepth == inf) and (t_evdepth == inf):
                 currnode_best_known_rq_NO_m = currnode_LB_rq_NO_m
             else:

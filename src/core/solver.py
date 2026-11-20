@@ -1,7 +1,6 @@
 import time, git
 from typing import NamedTuple
 from fractions import Fraction
-from itertools import chain
 import numpy as np
 from . import rules, config, solver_utils
 from .definitions import *
@@ -30,6 +29,7 @@ class Solver:
     double_zero_frac = (zero_frac, zero_frac)
     zero_one = (0, 1)
     double_zero = (0, 0)
+    double_none = (None, None)
     double_one = (1, 1)
     double_inf = (inf, inf)
     start_search_cost = double_inf
@@ -267,7 +267,7 @@ class Solver:
         """
         Returns
         -------
-        (sort_key, (cache_result_F, cache_result_T))
+        (sort_key, (cache_result_F, cache_result_T), lb_move)
         """
         result_F = self._evaluations_cache.get(cache_gs_F, self.never_seen_cache_res)
         result_T = self._evaluations_cache.get(cache_gs_T, self.never_seen_cache_res)
@@ -275,7 +275,7 @@ class Solver:
         lb_T = result_T[-1]
         # NOTE: if calculate upper bound and both evdepths are inf, then no need to calculate lower bound.
         lb_move = solver_utils.calculate_expected_rq_wo_curr_move(p_tup, (lb_F, lb_T))
-        return (lb_move, (result_F, result_T)) # WARN: See "subject to change" comment if change this
+        return (lb_move, (result_F, result_T), lb_move) # WARN: See "subject to change" comment if change
 
     # useless_queries = 0
     # useful_queries = 0
@@ -348,17 +348,19 @@ class Solver:
         if begin_round:
             # cwa_set_len_F = num_combos_currently - cwa_set_len_T # only used in calculating sort key
             # sort_key = self._heuristic_func(p_tuple, cwa_set_len_F, cwa_set_len_T, cwa_set_F, cwa_set_T)
-            (sort_key, result_tup) = self._calc_sk_plus(p_tuple, cache_gs_F, cache_gs_T)
+            (sort_key, result_tup, lb) = self._calc_sk_plus(p_tuple, cache_gs_F, cache_gs_T)
         else:
             sort_key = None
-            result_tup = None
+            result_tup = self.double_none
+            lb = None
         return (
-            move,
-            gs_tuple,
-            cache_gs_tuple,
-            p_tuple,
-            result_tup,
-            sort_key
+            move,           # 0
+            gs_tuple,       # 1
+            cache_gs_tuple, # 2
+            p_tuple,        # 3
+            result_tup,     # 4
+            sort_key,       # 5
+            lb,             # 6
         )
 
     def get_and_apply_moves(
@@ -375,7 +377,6 @@ class Solver:
         If be
         See create_move_info function docstring for what force_set_intersect does.
         """
-        # TODO: don't put move infos with lower bounds so high that they need to be pruned in the list, so that sorting the list takes less time, but do keep track of the mplb of things you prune and return it. Ditto in nightmare mode.
         # calling len() to figure out num_combos_currently here so don't have to do it repeatedly inside loop
         # cwa_set representation_change Will have to implement a function to get length of set
         num_combos_currently = len(game_state.cwa_set)
@@ -401,7 +402,7 @@ class Solver:
                     # TODO: get rid of the force_set_intersect argument and remove the not None check from this block only.
                     # see the Small Improvements section of your todo document for more info.
                     if(move_info is not None):
-                        lb_move = move_info[5] # WARN: subject to change
+                        lb_move = move_info[6] # WARN: subject to change
                         if solver_utils.roughly_lt_2tup(lb_move, vpt_NO_m): # not pruned
                             (result_F, result_T) = move_info[4]
                             if (
@@ -514,8 +515,18 @@ class Solver:
                 return (curr_cache_result, curr_calc_pruned)
             check_one_answer = False
 
-    # called_calculate = 0
-    # cache_hits = 0
+    @staticmethod
+    def _custom_chain(mi_NO_update, mi_MAY_update):
+        """
+        Yields
+        ------
+        (may_update: bool, mi)
+        """
+        for mi in mi_NO_update:
+            yield (False, mi)
+        for mi in mi_MAY_update:
+            yield (True, mi)
+
     def _calculate_best_move(
             # WARN: changing these arguments will require changing the function _const_args_to_calc in this class, as well as the portion of iterative_deepen that updates the new args.
             self,
@@ -597,29 +608,39 @@ class Solver:
             round_depth,
         )
         self.tasks_initialize(depth, mi_MAY_update)
-        for move_info in chain(mi_NO_update, mi_MAY_update):
+        for (may_update, move_info) in self._custom_chain(mi_NO_update, mi_MAY_update):
             (
                 move,
                 (f_state_Wgs, t_state_Wgs),
                 (f_state_Cgs, t_state_Cgs),
                 p_tup,
-                _,
-                _
+                (f_result_cache, t_result_cache), # cache_result_tuple | (None, None)
+                _, # sort_key (currently move lower bound)
+                currnode_LB_rq_NO_m,
             ) = move_info
             (p_false, p_true) = p_tup
-            # WARN: still need to do this to prevent stale results.
-            f_result_cache = self._evaluations_cache.get(f_state_Cgs, self.never_seen_cache_res)
-            t_result_cache = self._evaluations_cache.get(t_state_Cgs, self.never_seen_cache_res)
-            f_lower_bound = f_result_cache[-1]
-            t_lower_bound = t_result_cache[-1]
+            if may_update:
+                # WARN: still need to do this to prevent stale results.
+                f_result_cache = self._evaluations_cache.get(f_state_Cgs, self.never_seen_cache_res)
+                t_result_cache = self._evaluations_cache.get(t_state_Cgs, self.never_seen_cache_res)
+                f_lower_bound = f_result_cache[-1]
+                t_lower_bound = t_result_cache[-1]
+                (
+                    lb_component_F,
+                    lb_component_T,
+                    currnode_LB_rq_NO_m
+                ) = solver_utils.get_expected_with_components(
+                    p_tup, (f_lower_bound, t_lower_bound)
+                )
+            # else:
+            #     # Not strictly necessary, but this will alert you to bugs arising from use of
+            #     # either of these variables in the case where no need update.
+            #     f_lower_bound = None
+            #     t_lower_bound = None
+            #     lb_component_F = None
+            #     lb_component_T = None
 
-            (
-                lb_component_F,
-                lb_component_T,
-                currnode_LB_rq_NO_m
-            ) = solver_utils.get_expected_with_components(
-                p_tup, (f_lower_bound, t_lower_bound)
-            )
+            # what if only do this on may update?
             if solver_utils.roughly_geq_2tup(currnode_LB_rq_NO_m, vpt_NO_m):
                 if solver_utils.roughly_gt_2tup(mplb_NO_m, currnode_LB_rq_NO_m):
                     mplb_NO_m = currnode_LB_rq_NO_m
@@ -628,63 +649,68 @@ class Solver:
                 continue
 
             f_evdepth = f_result_cache[0]
-            f_cache_pruned = f_result_cache[1]
-            false_needs_update = (
-                (f_evdepth < round_depth) or (f_cache_pruned and (f_evdepth == round_depth))
-            )
-            if false_needs_update:
-                (f_result_cache, calc_pruned) = self._update_tf_gs_evaluation(
-                    other_lb_component= lb_component_T,
-                    p_this_gs         = p_false,
-                    vpt_NO_m          = vpt_NO_m,
-                    qs_dict           = qs_dict,
-                    wgs               = f_state_Wgs,
-                    cache_gs          = f_state_Cgs,
-                    curr_cache_result = f_result_cache,
-                    depth             = depth,
-                    round_depth       = round_depth,
+            if may_update:
+                f_cache_pruned = f_result_cache[1]
+                false_needs_update = (
+                    (f_evdepth < round_depth) or (f_cache_pruned and (f_evdepth == round_depth))
                 )
-                f_lower_bound = f_result_cache[-1]
-                lb_component_F = solver_utils.mul_2tup_by_p(f_lower_bound, p_false)
-                if calc_pruned:
-                    currnode_LB_rq_NO_m = (
-                        lb_component_F[0] + lb_component_T[0], lb_component_F[1] + lb_component_T[1]
+                if false_needs_update:
+                    (f_result_cache, calc_pruned) = self._update_tf_gs_evaluation(
+                        other_lb_component= lb_component_T,
+                        p_this_gs         = p_false,
+                        vpt_NO_m          = vpt_NO_m,
+                        qs_dict           = qs_dict,
+                        wgs               = f_state_Wgs,
+                        cache_gs          = f_state_Cgs,
+                        curr_cache_result = f_result_cache,
+                        depth             = depth,
+                        round_depth       = round_depth,
                     )
-                    if solver_utils.roughly_gt_2tup(mplb_NO_m, currnode_LB_rq_NO_m):
-                        mplb_NO_m = currnode_LB_rq_NO_m
-                    if depth < self.num_concurrent_tasks:
-                        self.progress.update(self.depth_to_tasks_l[depth], advance=1)
-                    continue
-                f_evdepth = f_result_cache[0]
+                    f_lower_bound = f_result_cache[-1]
+                    lb_component_F = solver_utils.mul_2tup_by_p(f_lower_bound, p_false)
+                    if calc_pruned:
+                        currnode_LB_rq_NO_m = (
+                            lb_component_F[0] + lb_component_T[0], lb_component_F[1] + lb_component_T[1]
+                        )
+                        if solver_utils.roughly_gt_2tup(mplb_NO_m, currnode_LB_rq_NO_m):
+                            mplb_NO_m = currnode_LB_rq_NO_m
+                        if depth < self.num_concurrent_tasks:
+                            self.progress.update(self.depth_to_tasks_l[depth], advance=1)
+                        continue
+                    f_evdepth = f_result_cache[0]
 
-            t_evdepth = t_result_cache[0]
-            t_cache_pruned = t_result_cache[1]
-            true_needs_update = (
-                (t_evdepth < round_depth) or (t_cache_pruned and (t_evdepth == round_depth))
-            )
-            if true_needs_update:
-                (t_result_cache, calc_pruned) = self._update_tf_gs_evaluation(
-                    other_lb_component= lb_component_F,
-                    p_this_gs         = p_true,
-                    vpt_NO_m          = vpt_NO_m,
-                    qs_dict           = qs_dict,
-                    wgs               = t_state_Wgs,
-                    cache_gs          = t_state_Cgs,
-                    curr_cache_result = t_result_cache,
-                    depth             = depth,
-                    round_depth       = round_depth,
+                t_evdepth = t_result_cache[0]
+                t_cache_pruned = t_result_cache[1]
+                true_needs_update = (
+                    (t_evdepth < round_depth) or (t_cache_pruned and (t_evdepth == round_depth))
                 )
-                t_lower_bound = t_result_cache[-1]
-                lb_component_T = solver_utils.mul_2tup_by_p(t_lower_bound, p_true)
-                if calc_pruned:
-                    currnode_LB_rq_NO_m = (
-                        lb_component_F[0] + lb_component_T[0], lb_component_F[1] + lb_component_T[1]
+                if true_needs_update:
+                    (t_result_cache, calc_pruned) = self._update_tf_gs_evaluation(
+                        other_lb_component= lb_component_F,
+                        p_this_gs         = p_true,
+                        vpt_NO_m          = vpt_NO_m,
+                        qs_dict           = qs_dict,
+                        wgs               = t_state_Wgs,
+                        cache_gs          = t_state_Cgs,
+                        curr_cache_result = t_result_cache,
+                        depth             = depth,
+                        round_depth       = round_depth,
                     )
-                    if solver_utils.roughly_gt_2tup(mplb_NO_m, currnode_LB_rq_NO_m):
-                        mplb_NO_m = currnode_LB_rq_NO_m
-                    if depth < self.num_concurrent_tasks:
-                        self.progress.update(self.depth_to_tasks_l[depth], advance=1)
-                    continue
+                    t_lower_bound = t_result_cache[-1]
+                    lb_component_T = solver_utils.mul_2tup_by_p(t_lower_bound, p_true)
+                    if calc_pruned:
+                        currnode_LB_rq_NO_m = (
+                            lb_component_F[0] + lb_component_T[0], lb_component_F[1] + lb_component_T[1]
+                        )
+                        if solver_utils.roughly_gt_2tup(mplb_NO_m, currnode_LB_rq_NO_m):
+                            mplb_NO_m = currnode_LB_rq_NO_m
+                        if depth < self.num_concurrent_tasks:
+                            self.progress.update(self.depth_to_tasks_l[depth], advance=1)
+                        continue
+                    t_evdepth = t_result_cache[0]
+            else:
+                false_needs_update = False
+                true_needs_update = False
                 t_evdepth = t_result_cache[0]
 
             beat_vertical_prune_threshold = True
@@ -699,6 +725,7 @@ class Solver:
                     lb_component_F[0] + lb_component_T[0], lb_component_F[1] + lb_component_T[1]
                 )
 
+            # TODO: if not may need update, once move info has upper bound, don't calculate this
             if ((f_evdepth == inf) and (t_evdepth == inf)):
                 currnode_best_known_rq_NO_m = currnode_LB_rq_NO_m
             else:
