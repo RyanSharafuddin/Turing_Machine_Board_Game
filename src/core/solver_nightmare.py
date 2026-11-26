@@ -249,8 +249,7 @@ class Solver_Nightmare(Solver):
             solver_utils.subtract_2tup(vpt_NO_m, other_lb_component),
             p_this_gs
         )
-        # We know that this state's lb < vpt_this_state, b/c otherwise would have pruned this when
-        # seeing if the first node exceeds its threshold.
+        # We know that this state's lb < vpt_this_state, b/c otherwise would have pruned this earlier
         return self._update_gs_evaluation(
             qs_dict                       = qs_dict,
             wgs                           = wgs,
@@ -443,17 +442,30 @@ class Solver_Nightmare(Solver):
                 lb_component_F = solver_utils.mul_2tup_by_p(f_lower_bound, p_false)
                 if f_and_t_cache_states_equal:
                     t_result_cache = f_result_cache
-                    t_lower_bound = f_lower_bound
                     lb_component_T = lb_component_F
                 else:
-                    # NOTE: A time consuming assert. I'm pretty sure it's always True anyway.
-                    #       However, this may be False once you start using a LRU cache,
-                    #       and in that case, will have to recalculate currnode lower bound
-                    #       (or calculate vpt_true based on f_lower_bound) and
-                    #       use that to see if this move can be pruned.
-                    assert (
-                        self._evaluations_cache.get(t_state_Cgs, self.never_seen_cache_res) is t_result_cache
-                    )
+                    fresh_t_result_cache = self._evaluations_cache.get(t_state_Cgs, self.never_seen_cache_res)
+                    if (fresh_t_result_cache is not t_result_cache):
+                        console.print(
+                            display.INFO_NOTE_TEXT,
+                            "Updating the false state has updated the true state, even though they are unequal. While this is not necessarily an error, it is interesting, and you should investigate further."
+                        )
+                        assert (
+                            self._strictly_better_evaluation(fresh_t_result_cache, t_result_cache)
+                            and self._lb_and_ub_eq_or_better(fresh_t_result_cache, t_result_cache)
+                            ), "You replaced t_state's evaluation with something that is not strictly better."
+                        t_result_cache = fresh_t_result_cache
+                        t_lower_bound = t_result_cache[-1]
+                        lb_component_T = solver_utils.mul_2tup_by_p(t_lower_bound, p_true)
+                        currnode_LB_rq_NO_m = (
+                            lb_component_F[0] + lb_component_T[0], lb_component_F[1] + lb_component_T[1]
+                        )
+                        if calc_pruned or solver_utils.roughly_geq_2tup(currnode_LB_rq_NO_m, vpt_NO_m):
+                            if solver_utils.roughly_gt_2tup(mplb_NO_m, currnode_LB_rq_NO_m):
+                                mplb_NO_m = currnode_LB_rq_NO_m
+                            if depth < self.num_concurrent_tasks:
+                                self.progress.update(self.depth_to_tasks_l[depth], advance=1)
+                            continue
                 if calc_pruned:
                     currnode_LB_rq_NO_m = (
                         lb_component_F[0] + lb_component_T[0], lb_component_F[1] + lb_component_T[1]
