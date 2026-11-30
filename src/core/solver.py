@@ -937,6 +937,33 @@ class Solver:
             console.print(f"old: {old_eval}\nnew: {new_eval}")
             assert not self.fail_on_warn # will fail if fail_on_warn is True.
             self._filter_cache_error_show(wgs, None, message="", end_program=False)
+    @staticmethod
+    def _strictly_better_evaluation(result_a, result_b):
+        """
+        Returns True if `result_a` is strictly better than `result_b`.
+        """
+        evdepth_a = result_a[0]
+        evdepth_b = result_b[0]
+        if (evdepth_a == evdepth_b):
+            cache_pruned_a = result_a[1]
+            cache_pruned_b = result_b[1]
+            if (cache_pruned_b and (not cache_pruned_a)):
+                return True
+            # either both cache pruned false, both true, or a=true/b=false
+            if (cache_pruned_b and cache_pruned_a):
+                return solver_utils.roughly_gt_2tup(result_a[-1], result_b[-1])
+            # either both cache pruned false or a=true/b=false
+            return False
+        # evdepth_a != evdepth_b
+        return (evdepth_a > evdepth_b)
+    @staticmethod
+    def _lb_and_ub_eq_or_better(result_a, result_b):
+        a_lb = result_a[-1]
+        b_lb = result_b[-1]
+
+        a_ub = result_a[2]
+        b_ub = result_b[2]
+        return (solver_utils.roughly_geq_2tup(a_lb, b_lb) and solver_utils.roughly_geq_2tup(b_ub, a_ub))
 
     def get_move_mcost_gs_ncost_from_cache(self, working_game_state: Game_State, default=None):
         """
