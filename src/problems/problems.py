@@ -1,6 +1,7 @@
 import pickle, os
 from fractions import Fraction
 import numpy as np
+import git
 from rich.table import Table
 from rich.text import Text
 # My imports
@@ -231,13 +232,18 @@ def print_all_local_problems():
     """
     Print the table that lists all locally available problems.
     """
+    branch_name = (
+        f' ({git.Repo(os.getcwd(), search_parent_directories=1).active_branch.name})'
+        if SHOW_BRANCH_NAME
+        else ""
+        )
     table = Table(
-        title="Available Local Problems",
+        title=f"Available Local Problems{branch_name}",
         title_style="bright_white",
         header_style=PROBLEM_TABLE_HEADER_COLOR,
         border_style=PROBLEM_TABLE_BORDER,
         row_styles=["", "on #1c1c1c"],
-    )
+        )
     sec_col_title = Text("Rule Cards List" if SHOW_ALL_RCS else "# Vs", justify="center")
     sec_col_justify = "left" if SHOW_ALL_RCS else "left"
     table.add_column(Text("ID", justify="center"), justify="right", style=PROBLEM_ID_COLOR)
@@ -249,8 +255,7 @@ def print_all_local_problems():
     if SHOW_COST_OTHER:
         table.add_column(Text("Cost Other", justify="center"), justify="center")
     table.add_column(Text("GB Used", justify="center"), justify="right")
-    probs_list = list(_ID_TO_PROBLEM_DICT.values())
-    probs_list.sort(key=get_problem_sort_key)
+    probs_list = sorted(_ID_TO_PROBLEM_DICT.values(), key=get_problem_sort_key)
     for (problem_index, p) in enumerate(probs_list):
         time_pickle = _PICKLED_PROB_INFO_DICT.get(p.identity, (None, None, -1))
         # don't unpack tuple. This way, can put more items in tuple without breaking program.
