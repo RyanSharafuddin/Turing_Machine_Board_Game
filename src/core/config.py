@@ -70,6 +70,7 @@ ROUND_COST_STYLE           = "#E34984"
 QUERY_COST_STYLE           = "#7B00FF"
 NUM_COMBOS_STYLE           = "d #00ff95" # consider putting a d in front to make it dim.
 PERFECT_COST_STYLE         = "#FFD700" # #FFFF5F #FFD700 #FFFF00 #FFFF5F #FFD787
+SHOW_BRANCH_NAME           = True        # Whether to show the branch name in problem table title.
 STANDARD_EXTREME_NIGHTMARE_MODE_COLORS = ['#00FF00', "#FFFF00", "#FF0000"]
 
 # Used for printing out info related to where pickles are stored and how much time and space solvers used.
